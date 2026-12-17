@@ -1,0 +1,199 @@
+// No service calls. OCR is executed in a same-origin Web Worker.
+export function plateCandidates(text) {
+  const candidates = new Set();
+  for (const line of text.toUpperCase().split(/\r?\n/)) {
+    // Boundaries prevent partial matches within longer identifiers.
+    const pattern = /(?:^|[^A-Z0-9])([A-Z]{3}[ -]?[0-9](?:[A-Z][0-9]{2}|[0-9]{3}))(?=$|[^A-Z0-9])/g;
+    for (const match of line.matchAll(pattern)) {
+      const value = match[1].replace(/[ -]/g, '');
+      candidates.add(/^[A-Z]{3}\d{4}$/.test(value) ? value.slice(0, 3)+'-'+value.slice(3) : value);
+    }
+  }
+  if (!candidates.size) {
+    // Resolve only the two common OCR confusions in mandatory letter positions.
+    // Do not guess the ambiguous fifth position (letter in Mercosul, digit in legacy).
+    for (const line of text.toUpperCase().split(/\r?\n/)) {
+      const raw = line.trim().replace(/[ -]/g, '');
+      if (!/^[A-Z][A-Z01]{2}[0-9](?:[A-Z][0-9]{2}|[0-9]{3})$/.test(raw)) continue;
+      const value = raw.slice(0,3).replaceAll('0','O').replaceAll('1','I') + raw.slice(3);
+      candidates.add(/^[A-Z]{3}\d{4}$/.test(value) ? value.slice(0,3)+'-'+value.slice(3) : value);
+    }
+  }
+  return [...candidates];
+}
+
+function canvas(w, h) {
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  return c;
+}
+
+function jpeg(c) {
+  return new Promise((resolve, reject) => c.toBlob(b => b ? resolve(b) : reject(Error('Image encoding failed')), 'image/jpeg', .92));
+}
+
+export async function pickPhoto() {
+  const file = await new Promise(resolve => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = 'image/jpeg,image/png,image/webp';
+    input.hidden = true;
+    const finish = file => { input.remove(); resolve(file); };
+    input.onchange = () => finish(input.files?.[0] ?? null);
+    input.oncancel = () => finish(null);
+    document.body.appendChild(input);
+    input.click();
+  });
+  if (!file) return null;
+  if (file.size > 12*1024*1024 || !['image/jpeg','image/png','image/webp'].includes(file.type)) throw Error('Unsupported image');
+  const bitmap = await createImageBitmap(file);
+  try {
+    if (bitmap.width * bitmap.height > 32_000_000) throw Error('Image dimensions exceed limit');
+    const scale = Math.min(1, 1800 / Math.max(bitmap.width, bitmap.height));
+    const c = canvas(Math.max(1, Math.round(bitmap.width*scale)), Math.max(1, Math.round(bitmap.height*scale)));
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#fff'; ctx.fillRect(0,0,c.width,c.height);
+    ctx.drawImage(bitmap, 0, 0, c.width, c.height);
+    return new Uint8Array(await (await jpeg(c)).arrayBuffer());
+  } finally { bitmap.close(); }
+}
+
+// Candidate regions from aligned dark connected components. Multiple thresholds
+// make the region proposal independent of the particular plate's background.
+export function proposeRegions(gray, w, h) {
+  const found = [];
+  for (const threshold of [90, 135, 175]) {
+    const visited = new Uint8Array(w*h);
+    const queue = new Int32Array(w*h);
+    const comps = [];
+    for(let p=0;p<gray.length;p++) {
+      if(visited[p] || gray[p]>=threshold) continue;
+      visited[p]=1; queue[0]=p;
+      let head=0, tail=1, l=w,r=0,t=h,b=0;
+      while(head<tail) {
+        const q=queue[head++], x=q%w,y=(q/w)|0;
+        l=Math.min(l,x);r=Math.max(r,x);t=Math.min(t,y);b=Math.max(b,y);
+        for(const n of [x>0?q-1:-1,x<w-1?q+1:-1,y>0?q-w:-1,y<h-1?q+w:-1]) {
+          if(n>=0&&!visited[n]&&gray[n]<threshold){visited[n]=1;queue[tail++]=n;}
+        }
+      }
+      const cw=r-l+1,ch=b-t+1;
+      if(ch>=8&&ch<=h*.30&&cw>=2&&cw<=ch*1.15&&cw>=ch*.13&&tail>=ch*cw*.12) comps.push({l,r,t,b,ch,cw});
+    }
+    // Keep the search bounded even on cluttered photos.
+    if(comps.length>1800) continue;
+    for(const a of comps) for(const slope of [0,-.18,.18,-.36,.36]) {
+      const row=comps.filter(c=>Math.abs((c.t+c.b)-(a.t+a.b)-slope*(c.l+c.r-a.l-a.r))<a.ch*.55&&c.ch>a.ch*.60&&c.ch<a.ch*1.55&&c.l>=a.l&&c.l<a.l+a.ch*7).sort((x,y)=>x.l-y.l);
+      const group=[a];
+      for(const c of row) {
+        const last=group.at(-1);
+        if(c===a||c.l<=last.r)continue;
+        if(c.l-last.r>a.ch*.9)break;
+        group.push(c);
+        if(group.length===7)break;
+      }
+      if(group.length<6)continue;
+      const last=group.at(-1), span=last.r-a.l;
+      if(span<a.ch*2.6||span>a.ch*7)continue;
+      const l=Math.max(0,Math.floor(a.l-a.ch*.12)),r=Math.min(w,Math.ceil(last.r+a.ch*.16));
+      const t=Math.max(0,Math.floor(Math.min(...group.map(c=>c.t))-a.ch*.10)),b=Math.min(h,Math.ceil(Math.max(...group.map(c=>c.b))+a.ch*.10));
+      const score=group.length*10 - group.reduce((sum,c)=>sum+Math.abs(c.ch-a.ch)/a.ch,0);
+      const angle=Math.atan2((last.t+last.b-a.t-a.b)/2,(last.l+last.r-a.l-a.r)/2)*180/Math.PI;
+      found.push({l,t,r,b,score,angle});
+    }
+  }
+  const out=[];
+  for(const box of found.sort((a,b)=>b.score-a.score)){
+    if(out.some(x=>Math.max(0,Math.min(x.r,box.r)-Math.max(x.l,box.l))*Math.max(0,Math.min(x.b,box.b)-Math.max(x.t,box.t)) > .65*Math.min((x.r-x.l)*(x.b-x.t),(box.r-box.l)*(box.b-box.t))))continue;
+    out.push(box);
+    if(out.length===8)break;
+  }
+  return out;
+}
+
+let busy = false;
+export async function recognizePhoto(bytes, left, top, right, bottom) {
+  if (busy) throw Error('OCR already running');
+  busy = true;
+  let worker, bitmap;
+  try {
+    bitmap = await createImageBitmap(new Blob([bytes],{type:'image/jpeg'}));
+    const base = new URL('ocr-runtime/', document.baseURI).href;
+    worker = await globalThis.Tesseract.createWorker('eng', 1, {
+      workerPath:base+'worker.min.js', corePath:base, langPath:base,
+      cacheMethod:'none', workerBlobURL:false,
+    });
+    const params = {tessedit_char_whitelist:'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789- '};
+    const scan = async (c, psm) => {
+      await worker.setParameters({...params,tessedit_pageseg_mode:psm});
+      const {data} = await worker.recognize(c);
+      return plateCandidates(data.text);
+    };
+    const region = (l,t,r,b) => {
+      const width=Math.max(1,r-l),height=Math.max(1,b-t);
+      const scale=Math.min(5,Math.max(1,135/height));
+      const c=canvas(Math.round(width*scale)+20,Math.round(height*scale)+20);
+      const ctx=c.getContext('2d'); ctx.fillStyle='#fff';ctx.fillRect(0,0,c.width,c.height);
+      ctx.drawImage(bitmap,l,t,width,height,10,10,c.width-20,c.height-20);
+      return c;
+    };
+    const contrast = (source) => {
+      const c=canvas(source.width,source.height),ctx=c.getContext('2d',{willReadFrequently:true});
+      ctx.drawImage(source,0,0);
+      const img=ctx.getImageData(0,0,c.width,c.height),data=img.data;
+      const hist=new Uint32Array(256);
+      for(let i=0;i<data.length;i+=4)hist[Math.floor((data[i]*299+data[i+1]*587+data[i+2]*114)/1000)]++;
+      let lo=0,hi=255,acc=0;
+      const cutoff=c.width*c.height*.02;
+      while(lo<255&&acc+hist[lo]<cutoff)acc+=hist[lo++];
+      acc=0;while(hi>0&&acc+hist[hi]<cutoff)acc+=hist[hi--];
+      if(hi<=lo) return source;
+      for(let i=0;i<data.length;i+=4){
+        const gray=(data[i]*299+data[i+1]*587+data[i+2]*114)/1000;
+        const value=Math.max(0,Math.min(255,Math.round((gray-lo)*255/(hi-lo))));
+        data[i]=data[i+1]=data[i+2]=value;
+      }
+      ctx.putImageData(img,0,0);return c;
+    };
+    const rotated = (source, degrees) => {
+      const a=degrees*Math.PI/180, sin=Math.abs(Math.sin(a)), cos=Math.abs(Math.cos(a));
+      const c=canvas(Math.ceil(source.width*cos+source.height*sin),Math.ceil(source.width*sin+source.height*cos));
+      const ctx=c.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,c.width,c.height);
+      ctx.translate(c.width/2,c.height/2);ctx.rotate(a);ctx.drawImage(source,-source.width/2,-source.height/2);return c;
+    };
+    const scanRegion = async (source, allowRotation=false) => {
+      const c=contrast(source),values=new Set(await scan(c,'7'));
+      if(!values.size)for(const v of await scan(source,'7'))values.add(v);
+      if(!values.size&&allowRotation)for(const a of [-15,15])for(const v of await scan(rotated(c,a),'7'))values.add(v);
+      return [...values];
+    };
+    if(left>=0) {
+      const values=await scanRegion(region(left*bitmap.width,top*bitmap.height,right*bitmap.width,bottom*bitmap.height),true);
+      return values.length===1?values[0]:null;
+    }
+    const full=canvas(bitmap.width,bitmap.height);
+    full.getContext('2d').drawImage(bitmap,0,0);
+    const candidates=new Set(await scan(full,'11'));
+    if(candidates.size===1)return [...candidates][0];
+    if(candidates.size>1)return null;
+    const scale=Math.min(1,1100/Math.max(bitmap.width,bitmap.height));
+    const small=canvas(Math.round(bitmap.width*scale),Math.round(bitmap.height*scale));
+    const ctx=small.getContext('2d',{willReadFrequently:true});
+    ctx.drawImage(bitmap,0,0,small.width,small.height);
+    const rgba=ctx.getImageData(0,0,small.width,small.height).data;
+    const gray=new Uint8Array(small.width*small.height);
+    for(let i=0;i<gray.length;i++)gray[i]=(rgba[i*4]*299+rgba[i*4+1]*587+rgba[i*4+2]*114)/1000;
+    for(const box of proposeRegions(gray,small.width,small.height)) {
+      const raw=region(box.l/scale,box.t/scale,box.r/scale,box.b/scale);
+      const corrected=Math.abs(box.angle)>3 ? rotated(raw,-box.angle) : raw;
+      for(const value of await scanRegion(corrected))candidates.add(value);
+      if(candidates.size>1)return null;
+    }
+    return candidates.size===1?[...candidates][0]:null;
+  } finally {
+    bitmap?.close();
+    try { if(worker)await worker.terminate(); } finally { busy=false; }
+  }
+}
+
+if(typeof window!=='undefined')Object.assign(window,{pickPlatePhoto:pickPhoto,recognizePlatePhoto:recognizePhoto});

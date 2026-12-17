@@ -21,3 +21,6 @@ The UI now exclusively presents photographed vehicles. Synthetic inputs are reta
 ## English and Brazilian Portuguese
 
 The EN/PT selector changes the Flutter locale and the visible interface, including recognition status, history, captions, error messages and semantic labels. Widget regressions verify both directions, retention of recognition results and history, and Portuguese reflow at 320 px with 200% text scaling. The default locale is English; the selection is in memory for the current session.
+
+## User-supplied images (web)
+Browser OCR uses Tesseract.js 7.0.0, locally hosted model files, and Brazilian plate-format validation. Automatic search proposes character regions; manual selection can help on difficult photographs. OCR outputs are candidates, not identity verification. The runtime is not a production detector. Node tests validate parsing and region rejection; local Chromium execution is restricted by the host sandbox. Browser UI validation is pending in isolated CI.

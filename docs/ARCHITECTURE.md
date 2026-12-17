@@ -28,3 +28,7 @@ Axis-aligned, fixed alphabet, bright plate/dark character assumptions. No arbitr
 ## Curated photo mode
 
 Real, license-cleared vehicle photos with anonymized/replaced plates. A separate PhotoRecognizer rectifies a manually annotated character quadrilateral to a 340 × 69 raster, segments dark glyph columns, compares normalized pixels against Roboto Condensed templates, and rejects ambiguous matches or invalid Brazilian format. No expected plate string is supplied to the recognizer. Photo mode is assisted crop, not automatic localization.
+
+## Web upload mode
+
+The file chooser accepts JPEG, PNG and WebP up to 12 MB, rejects decoded images above 32 megapixels, and downsizes to 1800 pixels on the longest side. The browser converts the selected image to a local JPEG in memory. Flutter's conditional JS bridge calls a same-origin Tesseract.js worker with pinned LSTM language data. No image bytes are sent over the network. OCR first searches the entire image; when no complete Brazilian plate candidate is found, bounded connected-component grouping proposes up to eight character regions for local contrast adjustment and single-line OCR. Manual crop is an optional fallback. Ambiguous multiple candidates are rejected; format matching is not proof that the characters are correct. Native builds keep the curated photo path.

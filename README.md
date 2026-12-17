@@ -1,6 +1,6 @@
 # Plate recognition lab
 
-An original Flutter/Dart computer vision demonstration by Ivan Pedro. Recognize plate characters from **real vehicle photographs**, entirely on the device, using annotated plate regions. Public photographs have fictional replacement plates.
+An original Flutter/Dart computer vision demonstration by Ivan Pedro. Recognize plate characters from **real vehicle photographs**, entirely on the device. Bundled photos use annotated plate regions; web uploads use local Tesseract.js OCR. Public photographs have fictional replacement plates.
 
 **[Open the web demo](https://ivanpedrosd3.github.io/plate-recognition-demo/)** · [Architecture](docs/ARCHITECTURE.md) · [Verification](docs/VERIFICATION.md)
 
@@ -14,13 +14,14 @@ An original Flutter/Dart computer vision demonstration by Ivan Pedro. Recognize 
 
 The engine receives only grayscale pixel values. The fixture generator knows the synthetic label; the recognition engine does not. Template similarity is not a calibrated confidence probability.
 
-**Scope:** This is not YOLO, a trained neural network, a real-world license plate reader, or a vehicle tracking service. Public plate identifiers are artificial. Optional user-provided photos are local-only and must not be redistributed without permission. No camera, arbitrary image uploads, vehicle lookup, geolocation or network API are enabled. Photographed fixtures use manually annotated plate bounds and rectification; they do not establish automatic detector performance. See [photo sources and licenses](assets/photos/README.md).
+**Scope:** This is a demonstration, not a validated automatic license plate recognition system or a tracking service. Uploads use Tesseract.js LSTM OCR, not YOLO. Public plate identifiers are artificial. Optional user-provided photos are local-only and must not be redistributed without permission. The web upload accepts JPEG, PNG and WebP (12 MB maximum), searches for Brazilian-format plate text, and offers drag-to-crop when automatic reading fails. Images remain in browser memory; no external service receives them. No camera, vehicle lookup, geolocation or network API are enabled. Native Android builds retain the bundled photo demo; upload OCR currently requires the web runtime. Photographed fixtures use manually annotated plate bounds and rectification; they do not establish automatic detector performance. See [photo sources and licenses](assets/photos/README.md).
 
 ## Run locally
 
-Use Flutter **3.44.7** / Dart **3.12.2** (stable). The app uses Flutter SDK runtime libraries, without additional runtime plugins.
+Use Flutter **3.44.7** / Dart **3.12.2** (stable). The app uses Flutter SDK runtime libraries. Browser OCR assets are generated from pinned npm packages; no API key or external server is required.
 
 ```sh
+(cd ocr && npm ci --ignore-scripts && npm run prepare:assets)
 flutter pub get --enforce-lockfile
 flutter analyze
 flutter test
@@ -42,6 +43,7 @@ Debug builds are for demonstration only, not production release signing or Play 
 Deploy the web build to the project Pages path:
 
 ```sh
+(cd ocr && npm ci --ignore-scripts && npm run prepare:assets)
 flutter build web --release --base-href /plate-recognition-demo/ --no-web-resources-cdn
 ```
 
@@ -59,3 +61,7 @@ See the [CI workflow](.github/workflows/ci.yml) for dependency advisory checks, 
 ## License
 
 MIT for original source and original synthetic bitmap regression fixtures. Photographs are separately licensed; see their attribution files. Flutter-generated platform scaffolding and bundled runtime/font assets remain subject to their respective upstream licenses. See Flutter's licenses and generated NOTICES in the build.
+
+## Browser OCR components
+
+Tesseract.js and Tesseract core are Apache-2.0; language data is distributed via the pinned language-data package. Build-time generation copies upstream license notices into the served OCR runtime. Models execute in a same-origin Web Worker. Automatic region proposals are heuristic; valid-looking text can still be incorrect. Review readings manually.

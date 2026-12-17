@@ -5,6 +5,7 @@ import 'domain/recognition.dart';
 import 'domain/photo_recognition.dart';
 import 'domain/photo_fixtures.dart';
 import 'photo_loader.dart';
+import 'uploaded_ocr.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -72,7 +73,13 @@ class _LabScreenState extends State<LabScreen> {
   ScanResult? result;
   PhotoFixture photo = photoFixtures.first;
   bool scanError = false;
-  final history = <({PhotoFixture fixture, ScanResult result})>[];
+  bool uploadError = false;
+  bool picking = false;
+  UploadedPhoto? uploaded;
+  Rect? crop;
+  Offset? cropStart;
+  bool cropping = false;
+  final history = <({PhotoFixture? fixture, ScanResult result})>[];
   bool busy = false;
   int epoch = 0;
 
@@ -130,10 +137,38 @@ class _LabScreenState extends State<LabScreen> {
     ),
   );
 
+  Future<void> uploadPhoto() async {
+    if (busy || picking) return;
+    setState(() {
+      picking = true;
+      uploadError = false;
+    });
+    try {
+      final image = await UploadedPhoto.pick();
+      if (!mounted || image == null) return;
+      epoch++;
+      setState(() {
+        uploaded = image;
+        crop = null;
+        cropping = false;
+        result = null;
+        scanError = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => uploadError = true);
+    } finally {
+      if (mounted) setState(() => picking = false);
+    }
+  }
+
   void selectPhoto(PhotoFixture fixture) {
     epoch++;
     setState(() {
       photo = fixture;
+      uploaded = null;
+      crop = null;
+      cropping = false;
+      uploadError = false;
       result = null;
       scanError = false;
       busy = false;
@@ -144,6 +179,8 @@ class _LabScreenState extends State<LabScreen> {
     if (busy) return;
     final currentEpoch = epoch;
     final selectedPhoto = photo;
+    final userPhoto = uploaded;
+    final selectedCrop = crop;
     setState(() {
       busy = true;
       scanError = false;
@@ -151,15 +188,29 @@ class _LabScreenState extends State<LabScreen> {
     await Future<void>.delayed(const Duration(milliseconds: 80));
     if (!mounted || currentEpoch != epoch) return;
     try {
-      final output = const PhotoRecognizer().scan(
-        await loadPhotoRaster(selectedPhoto),
-        selectedPhoto,
-      );
+      final ScanResult output;
+      if (userPhoto != null) {
+        final reading = await userPhoto
+            .recognize(selectedCrop)
+            .timeout(const Duration(seconds: 90));
+        output = ScanResult(
+          reading == null ? ScanStatus.uncertain : ScanStatus.recognized,
+          text: reading,
+        );
+      } else {
+        output = const PhotoRecognizer().scan(
+          await loadPhotoRaster(selectedPhoto),
+          selectedPhoto,
+        );
+      }
       if (!mounted || currentEpoch != epoch) return;
       setState(() {
         result = output;
         busy = false;
-        history.insert(0, (fixture: selectedPhoto, result: output));
+        history.insert(0, (
+          fixture: userPhoto == null ? selectedPhoto : null,
+          result: output,
+        ));
         if (history.length > 5) history.removeLast();
       });
     } catch (_) {
@@ -304,8 +355,8 @@ class _LabScreenState extends State<LabScreen> {
                   const SizedBox(height: 10),
                   Text(
                     tr(
-                      'Independent portfolio demonstration by Ivan Pedro. No personal data collected. Results apply only to the controlled fixtures and template alphabets.',
-                      'Demonstração independente de portfólio por Ivan Pedro. Nenhum dado pessoal é coletado. Os resultados se limitam às imagens controladas e aos alfabetos de referência.',
+                      'Independent portfolio demonstration by Ivan Pedro. No personal data collected. Uploaded photos use local OCR; results may contain errors.',
+                      'Demonstração independente de portfólio por Ivan Pedro. Nenhum dado pessoal é coletado. Fotos enviadas usam OCR local; os resultados podem conter erros.',
                     ),
                     style: TextStyle(
                       color: Color(0xff455b55),
@@ -341,66 +392,141 @@ class _LabScreenState extends State<LabScreen> {
             for (final fixture in photoFixtures)
               ChoiceChip(
                 label: Text(photoName(fixture)),
-                selected: photo == fixture,
-                onSelected: (_) => selectPhoto(fixture),
+                selected: uploaded == null && photo == fixture,
+                onSelected: busy || picking
+                    ? null
+                    : (_) => selectPhoto(fixture),
               ),
           ],
         ),
+        const SizedBox(height: 14),
+        if (kIsWeb) ...[
+          OutlinedButton.icon(
+            onPressed: busy || picking ? null : uploadPhoto,
+            icon: const Icon(Icons.upload_file),
+            label: Text(tr('Upload a photo', 'Enviar uma foto')),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            tr(
+              'JPG, PNG or WebP · up to 12 MB · processed on your device',
+              'JPG, PNG ou WebP · até 12 MB · processado no seu dispositivo',
+            ),
+            style: const TextStyle(fontSize: 12, color: Color(0xff455b55)),
+          ),
+          if (uploadError)
+            Text(
+              tr(
+                'Unable to open this image. Choose a supported image within the size limit.',
+                'Não foi possível abrir a imagem. Escolha um formato compatível dentro do limite de tamanho.',
+              ),
+              style: const TextStyle(color: Colors.red),
+            ),
+        ],
         const SizedBox(height: 16),
-        Semantics(
-          image: true,
-          label:
-              '${tr('Real vehicle photograph.', 'Fotografia real de veículo.')} ${result?.box != null ? tr('Plate and character bounds highlighted.', 'Regiões da placa e dos caracteres destacadas.') : tr('No detection overlay yet.', 'Nenhuma região destacada ainda.')} ',
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(8),
-            child: AspectRatio(
-              aspectRatio: photo.width / photo.height,
-              child: CustomPaint(
-                foregroundPainter: _PhotoOverlay(photo, result),
-                child: Image.asset(
-                  photo.asset,
-                  fit: BoxFit.fill,
-                  excludeFromSemantics: true,
+        if (uploaded != null)
+          _uploadedPreview()
+        else
+          Semantics(
+            image: true,
+            label:
+                '${tr('Real vehicle photograph.', 'Fotografia real de veículo.')} ${result?.box != null ? tr('Plate and character bounds highlighted.', 'Regiões da placa e dos caracteres destacadas.') : tr('No detection overlay yet.', 'Nenhuma região destacada ainda.')} ',
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: AspectRatio(
+                aspectRatio: photo.width / photo.height,
+                child: CustomPaint(
+                  foregroundPainter: _PhotoOverlay(photo, result),
+                  child: Image.asset(
+                    photo.asset,
+                    fit: BoxFit.fill,
+                    excludeFromSemantics: true,
+                  ),
                 ),
               ),
             ),
           ),
-        ),
-        const SizedBox(height: 12),
-        Wrap(
-          spacing: 12,
-          runSpacing: 8,
-          children: [
-            Text(
-              '${photo.width} × ${photo.height} pixels',
-              style: const TextStyle(color: Color(0xff455b55), fontSize: 12),
-            ),
-            Text(
-              photoCredit(photo),
-              style: const TextStyle(color: Color(0xff455b55), fontSize: 12),
-            ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        Text(
-          photo.id.startsWith('local/')
-              ? tr(
-                  'Original photograph · assisted crop and perspective correction.',
-                  'Fotografia original · recorte assistido e correção de perspectiva.',
-                )
-              : tr(
-                  'Photo · replaced plate · assisted crop and perspective correction.',
-                  'Foto · placa substituída · recorte assistido e correção de perspectiva.',
+        if (uploaded == null) ...[
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 12,
+            runSpacing: 8,
+            children: [
+              Text(
+                '${photo.width} × ${photo.height} pixels',
+                style: const TextStyle(color: Color(0xff455b55), fontSize: 12),
+              ),
+              Text(
+                photoCredit(photo),
+                style: const TextStyle(color: Color(0xff455b55), fontSize: 12),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            photo.id.startsWith('local/')
+                ? tr(
+                    'Original photograph · assisted crop and perspective correction.',
+                    'Fotografia original · recorte assistido e correção de perspectiva.',
+                  )
+                : tr(
+                    'Photo · replaced plate · assisted crop and perspective correction.',
+                    'Foto · placa substituída · recorte assistido e correção de perspectiva.',
+                  ),
+            style: const TextStyle(fontSize: 12, color: Color(0xff455b55)),
+          ),
+        ] else ...[
+          const SizedBox(height: 8),
+          Text('${uploaded!.width} × ${uploaded!.height} pixels'),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              OutlinedButton.icon(
+                onPressed: busy
+                    ? null
+                    : () => setState(() {
+                        cropping = !cropping;
+                        if (cropping) {
+                          crop = null;
+                          result = null;
+                        }
+                      }),
+                icon: const Icon(Icons.crop),
+                label: Text(
+                  cropping
+                      ? tr('Finish crop', 'Concluir recorte')
+                      : tr('Select plate region', 'Selecionar região da placa'),
                 ),
-          style: const TextStyle(fontSize: 12, color: Color(0xff455b55)),
-        ),
+              ),
+              if (crop != null)
+                TextButton(
+                  onPressed: busy
+                      ? null
+                      : () => setState(() {
+                          crop = null;
+                          cropping = false;
+                          result = null;
+                        }),
+                  child: Text(tr('Reset crop', 'Limpar recorte')),
+                ),
+            ],
+          ),
+          if (cropping)
+            Text(
+              tr(
+                'Drag across the plate to select its region, then finish the crop.',
+                'Arraste sobre a placa para selecionar sua região e conclua o recorte.',
+              ),
+            ),
+        ],
         const SizedBox(height: 16),
         Wrap(
           spacing: 10,
           runSpacing: 10,
           children: [
             FilledButton.icon(
-              onPressed: busy ? null : scan,
+              onPressed: busy || picking || cropping ? null : scan,
               icon: const Icon(Icons.center_focus_strong),
               label: Text(
                 busy
@@ -414,6 +540,84 @@ class _LabScreenState extends State<LabScreen> {
     ),
   );
 
+  Widget _uploadedPreview() {
+    final image = uploaded!;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(8),
+      child: AspectRatio(
+        aspectRatio: image.width / image.height,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            Offset normalized(Offset point) => Offset(
+              (point.dx / constraints.maxWidth).clamp(0.0, 1.0),
+              (point.dy / constraints.maxHeight).clamp(0.0, 1.0),
+            );
+            final selected = crop;
+            return GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onPanStart: cropping
+                  ? (details) => setState(() {
+                      cropStart = normalized(details.localPosition);
+                      crop = null;
+                    })
+                  : null,
+              onPanUpdate: cropping
+                  ? (details) => setState(() {
+                      if (cropStart != null) {
+                        crop = Rect.fromPoints(
+                          cropStart!,
+                          normalized(details.localPosition),
+                        );
+                      }
+                    })
+                  : null,
+              onPanEnd: cropping
+                  ? (_) => setState(() {
+                      if (crop != null &&
+                          (crop!.width < .015 || crop!.height < .015)) {
+                        crop = null;
+                      }
+                      cropStart = null;
+                    })
+                  : null,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  Image.memory(
+                    image.bytes,
+                    fit: BoxFit.fill,
+                    semanticLabel: tr(
+                      'Uploaded photograph',
+                      'Fotografia enviada',
+                    ),
+                  ),
+                  if (selected != null)
+                    Positioned(
+                      left: selected.left * constraints.maxWidth,
+                      top: selected.top * constraints.maxHeight,
+                      width: selected.width * constraints.maxWidth,
+                      height: selected.height * constraints.maxHeight,
+                      child: IgnorePointer(
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            border: Border.all(
+                              color: const Color(0xff45e7b3),
+                              width: 3,
+                            ),
+                            color: const Color(0x3345e7b3),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
   Widget _outputPanel() {
     final r = result;
     final status = statusLabel(r?.status);
@@ -423,10 +627,15 @@ class _LabScreenState extends State<LabScreen> {
         children: [
           _Heading(
             tr('Recognition result', 'Resultado do reconhecimento'),
-            tr(
-              'Annotated crop → rectification → OCR',
-              'Recorte anotado → retificação → OCR',
-            ),
+            uploaded != null
+                ? tr(
+                    'Local neural OCR · Tesseract',
+                    'OCR neural local · Tesseract',
+                  )
+                : tr(
+                    'Annotated crop → rectification → OCR',
+                    'Recorte anotado → retificação → OCR',
+                  ),
           ),
           const SizedBox(height: 18),
           Semantics(
@@ -464,59 +673,78 @@ class _LabScreenState extends State<LabScreen> {
                       letterSpacing: 2,
                     ),
                   ),
-                  const SizedBox(height: 8),
-                  Text(
-                    r?.similarity != null
-                        ? '${tr('Template similarity', 'Similaridade dos modelos')}: ${(r!.similarity! * 100).toStringAsFixed(1).replaceAll('.', pt ? ',' : '.')}%'
-                        : tr(
-                            'No similarity score available.',
-                            'Nenhum índice de similaridade disponível.',
-                          ),
-                  ),
-                  const SizedBox(height: 5),
-                  Text(
-                    tr(
-                      'Similarity is not a probability or a real-world accuracy estimate.',
-                      'A similaridade não é uma probabilidade nem uma estimativa de precisão no mundo real.',
+                  if (uploaded == null) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      r?.similarity != null
+                          ? '${tr('Template similarity', 'Similaridade dos modelos')}: ${(r!.similarity! * 100).toStringAsFixed(1).replaceAll('.', pt ? ',' : '.')}%'
+                          : tr(
+                              'No similarity score available.',
+                              'Nenhum índice de similaridade disponível.',
+                            ),
                     ),
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: Color(0xff455b55),
-                      height: 1.4,
+                    const SizedBox(height: 5),
+                    Text(
+                      tr(
+                        'Similarity is not a probability or a real-world accuracy estimate.',
+                        'A similaridade não é uma probabilidade nem uma estimativa de precisão no mundo real.',
+                      ),
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: Color(0xff455b55),
+                        height: 1.4,
+                      ),
                     ),
-                  ),
+                  ],
                 ],
               ),
             ),
           ),
-          const SizedBox(height: 14),
-          _Stage(
-            icon: Icons.crop_free,
-            title: tr('Annotated plate region', 'Região anotada da placa'),
-            detail: r == null
-                ? tr('Waiting', 'Aguardando')
-                : r.box == null
-                ? tr('No candidate', 'Nenhuma região candidata')
-                : '${r.box!.width} × ${r.box!.height} ${tr('pixel region', 'pixels na região')}',
-          ),
-          const Divider(),
-          _Stage(
-            icon: Icons.view_column_outlined,
-            title: tr('Character segmentation', 'Segmentação de caracteres'),
-            detail: r == null
-                ? tr('Waiting', 'Aguardando')
-                : '${r.characters.length} ${tr('character regions', 'regiões de caracteres')}',
-          ),
-          const Divider(),
-          _Stage(
-            icon: Icons.text_fields,
-            title: tr('Template OCR', 'OCR por modelos de caracteres'),
-            detail: r == null
-                ? tr('Waiting', 'Aguardando')
-                : r.text == null
-                ? tr('No accepted reading', 'Nenhuma leitura aceita')
-                : '${r.characters.length} ${tr('symbols accepted', 'símbolos aceitos')}',
-          ),
+          if (uploaded != null) ...[
+            const SizedBox(height: 14),
+            Text(
+              tr(
+                'Automatic search or manual crop · Brazilian plate formats',
+                'Busca automática ou recorte manual · formatos brasileiros de placa',
+              ),
+            ),
+            if (r?.status == ScanStatus.uncertain)
+              Text(
+                tr(
+                  'No unique valid plate was read. Select the plate region or use a sharper image.',
+                  'Nenhuma placa válida única foi lida. Selecione a região da placa ou use uma imagem mais nítida.',
+                ),
+              ),
+          ] else ...[
+            const SizedBox(height: 14),
+            _Stage(
+              icon: Icons.crop_free,
+              title: tr('Annotated plate region', 'Região anotada da placa'),
+              detail: r == null
+                  ? tr('Waiting', 'Aguardando')
+                  : r.box == null
+                  ? tr('No candidate', 'Nenhuma região candidata')
+                  : '${r.box!.width} × ${r.box!.height} ${tr('pixel region', 'pixels na região')}',
+            ),
+            const Divider(),
+            _Stage(
+              icon: Icons.view_column_outlined,
+              title: tr('Character segmentation', 'Segmentação de caracteres'),
+              detail: r == null
+                  ? tr('Waiting', 'Aguardando')
+                  : '${r.characters.length} ${tr('character regions', 'regiões de caracteres')}',
+            ),
+            const Divider(),
+            _Stage(
+              icon: Icons.text_fields,
+              title: tr('Template OCR', 'OCR por modelos de caracteres'),
+              detail: r == null
+                  ? tr('Waiting', 'Aguardando')
+                  : r.text == null
+                  ? tr('No accepted reading', 'Nenhuma leitura aceita')
+                  : '${r.characters.length} ${tr('symbols accepted', 'símbolos aceitos')}',
+            ),
+          ],
         ],
       ),
     );
@@ -566,7 +794,11 @@ class _LabScreenState extends State<LabScreen> {
               title: Text(
                 entry.result.text ?? statusLabel(entry.result.status),
               ),
-              subtitle: Text(photoName(entry.fixture)),
+              subtitle: Text(
+                entry.fixture == null
+                    ? tr('Uploaded photograph', 'Fotografia enviada')
+                    : photoName(entry.fixture!),
+              ),
             ),
           ],
       ],

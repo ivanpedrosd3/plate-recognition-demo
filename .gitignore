@@ -53,3 +53,7 @@ app.*.map.json
 # User-provided photographs, not licensed for redistribution.
 /assets/photos/local/*.jpg
 /test/local_photo_recognition_test.dart
+
+# OCR runtime generated from pinned npm dependencies
+/ocr/node_modules/
+/web/ocr-runtime/

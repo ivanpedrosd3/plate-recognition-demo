@@ -4,7 +4,7 @@
   <base href="$FLUTTER_BASE_HREF">
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Explore synthetic license plate detection and pixel-based OCR in an offline Flutter demonstration by Ivan Pedro.">
+  <meta name="description" content="Explore vehicle photographs and local license plate OCR in an offline Flutter demonstration by Ivan Pedro.">
   <meta name="theme-color" content="#155c50">
   <meta name="apple-mobile-web-app-title" content="Plate Lab">
   <link rel="apple-touch-icon" href="icons/Icon-192.png">
@@ -13,7 +13,9 @@
   <title>Plate recognition lab — Ivan Pedro</title>
 </head>
 <body>
-  <noscript>This Flutter demo requires JavaScript to process synthetic images on your device.</noscript>
+  <noscript>This Flutter demo requires JavaScript to process vehicle images on your device.</noscript>
+  <script src="ocr-runtime/tesseract.min.js" defer></script>
+  <script type="module" src="plate-ocr.mjs"></script>
   <script src="flutter_bootstrap.js" async></script>
 </body>
 </html>

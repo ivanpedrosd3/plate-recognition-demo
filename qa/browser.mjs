@@ -57,6 +57,26 @@ try {
     await run.click();
     await awaitOutput('Recognized','TST1A34');
     await page.screenshot({path:`artifacts/photo-mercosur-${width}.png`});
+    if(width===1200){
+      await page.mouse.move(width/2,200);
+      await page.mouse.wheel(0,-2500);
+      const upload=page.getByRole('button',{name:/Upload a photo/i}).or(page.getByLabel('Upload a photo',{exact:true})).first();
+      await reveal(upload,-1);
+      const choosing=page.waitForEvent('filechooser');
+      await upload.click();
+      const chooser=await choosing;
+      await chooser.setFiles('../assets/photos/legacy.jpg');
+      await awaitOutput('Select plate region');
+      await reveal(run);
+      await run.click();
+      for(let n=0;n<100;n++){
+        const snapshot=await page.locator('body').ariaSnapshot();
+        if(snapshot.includes('Recognized')&&snapshot.includes('TST-1234')&&snapshot.includes('Local neural OCR'))break;
+        if(n===99)throw Error('Upload OCR did not finish: '+snapshot);
+        await page.waitForTimeout(500);
+      }
+      console.log('PASS: uploaded real photo OCR');
+    }
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     assert.deepEqual(errors, []);
     assert.deepEqual(external, [], 'The demo must not make third-party HTTP requests');

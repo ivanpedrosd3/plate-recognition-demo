@@ -28,12 +28,14 @@ jobs:
       - run: python3 scripts/audit_pub.py
       - run: dart format --output=none --set-exit-if-changed lib test
       - run: flutter analyze --no-pub && flutter test --no-pub --reporter expanded
-      - run: flutter build web --no-pub --release --base-href /plate-recognition-demo/ --no-web-resources-cdn
       - uses: actions/setup-node@v7.2.0
         with:
           node-version: '26.5.0'
           cache: npm
           cache-dependency-path: qa/package-lock.json
+      - working-directory: ocr
+        run: npm ci --ignore-scripts && npm audit --audit-level=low && npm test && npm run prepare:assets
+      - run: flutter build web --no-pub --release --base-href /plate-recognition-demo/ --no-web-resources-cdn
       - working-directory: qa
         run: npm ci --ignore-scripts && npm audit --audit-level=low && npx playwright install --with-deps chromium
       - name: Browser smoke
