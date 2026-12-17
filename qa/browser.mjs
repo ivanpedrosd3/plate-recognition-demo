@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { chromium } from 'playwright';
 
+assert.equal(process.env.GITHUB_ACTIONS, 'true', 'Run in the isolated CI runner, not the shared personal browser.');
 const browser = await chromium.launch({ headless: true });
 await mkdir('artifacts', { recursive: true });
 try {
@@ -28,9 +29,11 @@ try {
       }
       await locator.waitFor({ timeout: 5000 });
     };
-    await page.locator('flt-glass-pane').waitFor({ timeout: 60000 });
+    await page.locator('flt-glass-pane').waitFor({ state: 'attached', timeout: 60000 });
     const run = page.getByRole('button', { name: /Run recognition/i }).or(page.getByLabel('Run recognition', { exact: true })).first();
     await page.waitForTimeout(1200);
+    await page.screenshot({ path: `artifacts/initial-${width}.png` });
+    console.log('Accessibility tree:', (await page.locator('body').ariaSnapshot()).slice(0, 2000));
     await reveal(run);
     await run.click();
     await reveal(label('DEMO42'));
