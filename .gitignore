@@ -49,3 +49,7 @@ app.*.map.json
 /qa/artifacts/
 .env
 .env.*
+
+# User-provided photographs, not licensed for redistribution.
+/assets/photos/local/*.jpg
+/test/local_photo_recognition_test.dart

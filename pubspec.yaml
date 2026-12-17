@@ -1,5 +1,5 @@
 name: plate_recognition_demo
-description: Original offline synthetic plate detection and OCR lab.
+description: Original offline vehicle photo OCR lab.
 publish_to: none
 version: 1.0.0+1
 environment:
@@ -16,3 +16,4 @@ flutter:
   assets:
     - assets/photos/legacy.jpg
     - assets/photos/mercosur.jpg
+    - assets/photos/local/

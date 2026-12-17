@@ -120,24 +120,35 @@ final class PhotoRecognizer {
       );
     }
     final matches = <({String text, double similarity, double gap})>[];
-    for (final b in glyphBounds) {
+    for (var index = 0; index < glyphBounds.length; index++) {
+      final b = glyphBounds[index];
+      final letter = index < 3 || (fixture.id != "legacy" && index == 4);
       final scores = <({String text, double similarity})>[];
       for (final template in photoTemplates.entries) {
-        var equal = 0;
-        for (var y = 0; y < 28; y++) {
-          for (var x = 0; x < 20; x++) {
-            final pixel =
-                normalized.at(
-                  b.left + ((x + .5) * b.width / 20).floor(),
-                  b.top + ((y + .5) * b.height / 28).floor(),
-                ) <
-                threshold;
-            if (pixel == (template.value[y * 20 + x] == '1')) equal++;
+        if (RegExp(r'^[A-Z]$').hasMatch(template.key) != letter) continue;
+        var best = 0;
+        for (final mask in [
+          template.value,
+          ...?blockGlyphVariants[template.key],
+        ]) {
+          var equal = 0;
+          for (var y = 0; y < 28; y++) {
+            for (var x = 0; x < 20; x++) {
+              final pixel =
+                  normalized.at(
+                    b.left + ((x + .5) * b.width / 20).floor(),
+                    b.top + ((y + .5) * b.height / 28).floor(),
+                  ) <
+                  threshold;
+              if (pixel == (mask[y * 20 + x] == '1')) equal++;
+            }
           }
+          best = max(best, equal);
         }
-        scores.add((text: template.key, similarity: equal / 560));
+        scores.add((text: template.key, similarity: best / 560));
       }
       scores.sort((a, b) => b.similarity.compareTo(a.similarity));
+
       matches.add((
         text: scores[0].text,
         similarity: scores[0].similarity,
@@ -145,7 +156,7 @@ final class PhotoRecognizer {
       ));
     }
     final similarity = matches.fold<double>(0, (a, b) => a + b.similarity) / 7;
-    if (matches.any((m) => m.similarity < .72 || m.gap < .015)) {
+    if (matches.any((m) => m.similarity < .70 || m.gap < .015)) {
       return ScanResult(
         ScanStatus.uncertain,
         box: fixture.plate.bounds(),

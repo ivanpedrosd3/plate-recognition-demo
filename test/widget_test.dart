@@ -3,33 +3,38 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:plate_recognition_demo/main.dart';
 
 void main() {
-  testWidgets(
-    'scan fixture, change scene, reject missing plate and clear history',
-    (tester) async {
-      tester.view.physicalSize = const Size(1200, 1000);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      await tester.pumpWidget(const PlateLab());
-      expect(find.text('Ready to scan'), findsOneWidget);
-      await tester.ensureVisible(find.text('Run recognition'));
-      await tester.tap(find.text('Run recognition'));
-      await tester.pumpAndSettle();
-      expect(find.text('Recognized'), findsOneWidget);
-      expect(find.text('DEMO42'), findsWidgets);
-      await tester.ensureVisible(find.text('No plate'));
-      await tester.tap(find.text('No plate'));
-      await tester.pumpAndSettle();
-      await tester.ensureVisible(find.text('Run recognition'));
-      await tester.tap(find.text('Run recognition'));
-      await tester.pumpAndSettle();
-      expect(find.text('No plate detected'), findsWidgets);
-      await tester.ensureVisible(find.text('Clear'));
-      await tester.tap(find.text('Clear'));
-      await tester.pumpAndSettle();
-      expect(find.text('Run a scan to see results here.'), findsOneWidget);
-    },
-  );
+  testWidgets('select photo fixture and clear history', (tester) async {
+    tester.view.physicalSize = const Size(1200, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(const PlateLab());
+    expect(find.text('Ready to scan'), findsOneWidget);
+    await tester.ensureVisible(find.text('Run recognition'));
+    await tester.tap(find.text('Run recognition'));
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.runAsync(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    });
+    await tester.pumpAndSettle();
+    expect(find.text('Recognized'), findsOneWidget);
+    expect(find.text('TST-1234'), findsWidgets);
+    await tester.ensureVisible(find.text('Mercosur plate'));
+    await tester.tap(find.text('Mercosur plate'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Run recognition'));
+    await tester.tap(find.text('Run recognition'));
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.runAsync(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    });
+    await tester.pumpAndSettle();
+    expect(find.text('TST1A34'), findsWidgets);
+    await tester.ensureVisible(find.text('Clear'));
+    await tester.tap(find.text('Clear'));
+    await tester.pumpAndSettle();
+    expect(find.text('Run a scan to see results here.'), findsOneWidget);
+  });
   testWidgets('narrow layout remains usable without overflow', (tester) async {
     tester.view.physicalSize = const Size(320, 780);
     tester.view.devicePixelRatio = 1;
@@ -38,6 +43,10 @@ void main() {
     await tester.pumpWidget(const PlateLab());
     await tester.ensureVisible(find.text('Run recognition'));
     await tester.tap(find.text('Run recognition'));
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.runAsync(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    });
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     expect(find.text('Recognized'), findsOneWidget);
@@ -53,7 +62,7 @@ void main() {
     await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
     await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
     expect(
-      find.bySemanticsLabel(RegExp('Synthetic grayscale vehicle scene')),
+      find.bySemanticsLabel(RegExp('Real vehicle photograph')),
       findsOneWidget,
     );
     semantics.dispose();
@@ -68,6 +77,10 @@ void main() {
     await tester.pumpWidget(const PlateLab());
     await tester.ensureVisible(find.text('Run recognition'));
     await tester.tap(find.text('Run recognition'));
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.runAsync(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    });
     await tester.pumpAndSettle();
 
     expect(find.text('Recognized'), findsOneWidget);

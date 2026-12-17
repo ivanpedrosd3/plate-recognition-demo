@@ -45,34 +45,22 @@ try {
     console.log('Accessibility tree:', (await page.locator('body').ariaSnapshot()).slice(0, 2000));
     await reveal(run);
     await run.click();
-    await awaitOutput('Recognized', 'DEMO42');
+    await awaitOutput('Recognized', 'TST-1234');
     await page.screenshot({ path: `artifacts/recognized-${width}.png` });
-    // On narrow screens the canvas scrolls internally; wheel to the inputs again.
+    // Select the second photograph and scan it.
     await page.mouse.move(width/2, 200);
     await page.mouse.wheel(0,-2500);
-    const missing = choose('No plate');
-    await reveal(missing,-1);
-    await missing.click();
+    const option=choose('Mercosur plate');
+    await reveal(option,-1);
+    await option.click();
     await reveal(run);
     await run.click();
-    await awaitOutput('No plate detected');
-    if(width===1200){
-      for(const [name,text] of [['Legacy gray plate','TST-1234'],['Mercosur plate','TST1A34']]){
-        await page.mouse.move(width/2,200);
-        await page.mouse.wheel(0,-2500);
-        const option=choose(name);
-        await reveal(option,-1);
-        await option.click();
-        await reveal(run);
-        await run.click();
-        await awaitOutput('Recognized',text);
-        await page.screenshot({path:`artifacts/photo-${name.replaceAll(' ','-')}.png`});
-      }
-    }
+    await awaitOutput('Recognized','TST1A34');
+    await page.screenshot({path:`artifacts/photo-mercosur-${width}.png`});
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     assert.deepEqual(errors, []);
     assert.deepEqual(external, [], 'The demo must not make third-party HTTP requests');
-    console.log(`PASS: Chromium ${width}px — recognition, missing plate, no third-party HTTP`);
+    console.log(`PASS: Chromium ${width}px — both photo readings, no third-party HTTP`);
     await page.close();
   }
 } finally {

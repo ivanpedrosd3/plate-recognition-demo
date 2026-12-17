@@ -13,3 +13,7 @@ The fixtures use the same original alphabet as the matching templates. This is a
 ## Photographic fixtures — 2026-12-17
 
 Local static analysis, 12 tests and release web build passed. Two additional tests decode the actual bundled JPEGs, recognize TST-1234 and TST1A34 from their pixel data, and reject a fixture whose plate pixels were erased. Real vehicle photos are licensed, and the registrations are deliberately replaced. Annotated quadrilaterals assist localization; no arbitrary-image automatic detection, YOLO, real registration, or real-world recognition accuracy is asserted.
+
+## Photo-only interface
+
+The UI now exclusively presents photographed vehicles. Synthetic inputs are retained only as deterministic engine regressions. OCR considers the legacy or Mercosur letter/digit pattern and independent geometric block glyph variants. The minimum per-character template similarity is 0.70; scores are not calibrated probabilities. Two optional user-supplied photos pass private pixel-based tests and are excluded from Git and public Pages. These are curated examples, not a benchmark of general OCR accuracy.
