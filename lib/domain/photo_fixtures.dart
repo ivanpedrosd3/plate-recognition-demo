@@ -23,7 +23,7 @@ const licensedPhotoFixtures = <PhotoFixture>[
   ),
   PhotoFixture(
     id: 'mercosur',
-    name: 'Mercosur plate',
+    name: 'Mercosul plate',
     width: 1020,
     height: 950,
     plate: PhotoQuad([
@@ -45,7 +45,7 @@ const licensedPhotoFixtures = <PhotoFixture>[
 const localPhotoFixtures = <PhotoFixture>[
   PhotoFixture(
     id: 'local/vw',
-    name: 'Volkswagen · Mercosur',
+    name: 'Volkswagen · Mercosul',
     width: 678,
     height: 452,
     plate: PhotoQuad([
@@ -64,7 +64,7 @@ const localPhotoFixtures = <PhotoFixture>[
   ),
   PhotoFixture(
     id: 'local/fiat',
-    name: 'Fiat · Mercosur',
+    name: 'Fiat · Mercosul',
     width: 639,
     height: 478,
     plate: PhotoQuad([

@@ -50,7 +50,7 @@ try {
     // Select the second photograph and scan it.
     await page.mouse.move(width/2, 200);
     await page.mouse.wheel(0,-2500);
-    const option=choose('Mercosur plate');
+    const option=choose('Mercosul plate');
     await reveal(option,-1);
     await option.click();
     await reveal(run);

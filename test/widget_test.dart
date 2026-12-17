@@ -19,8 +19,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Recognized'), findsOneWidget);
     expect(find.text('TST-1234'), findsWidgets);
-    await tester.ensureVisible(find.text('Mercosur plate'));
-    await tester.tap(find.text('Mercosur plate'));
+    await tester.ensureVisible(find.text('Mercosul plate'));
+    await tester.tap(find.text('Mercosul plate'));
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('Run recognition'));
     await tester.tap(find.text('Run recognition'));
