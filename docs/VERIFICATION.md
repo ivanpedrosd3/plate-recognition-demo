@@ -1,0 +1,11 @@
+# Verification
+
+## Local evidence — 2026-12-17
+
+Flutter 3.44.7 / Dart 3.12.2. Static analysis passed. Ten tests passed, including 72 deterministic generated alphabet/position/noise fixtures, three scenario types, absent/blank plates, pixel erasure, invalid labels and oversized inputs. Widget tests cover scan/reject/history, 320 px reflow, labeled targets and Android touch target sizes, and 200% text scaling at 320 px. A header overflow discovered in the enlarged-text test was removed and the regression passed.
+
+Web release compilation succeeded. CI publishes only when its web verification job succeeds; Android debug compilation is a separate job. No physical-device or manual screen-reader certification is asserted. See [Actions](https://github.com/ivanpedrosd3/plate-recognition-demo/actions) for remote evidence.
+
+## Quality boundaries
+
+The fixtures use the same original alphabet as the matching templates. This is a deterministic algorithm regression, not an independent machine learning benchmark. No labels are passed to the engine. No real vehicle images or private data are used. The Flutter accessibility checks assess labels and target dimensions, not complete WCAG conformance. All browser testing runs on isolated CI runners, not the shared personal Chrome.

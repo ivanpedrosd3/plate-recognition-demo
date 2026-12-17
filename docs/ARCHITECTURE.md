@@ -1,0 +1,26 @@
+# Architecture
+
+## Data flow
+
+```mermaid
+flowchart LR
+  A[Synthetic fixture generator] -->|Uint8List pixels| B[Bright component detector]
+  B -->|Candidate bounds| C[Column segmentation]
+  C -->|Tight character bounds| D[Normalized template matcher]
+  D --> E{Accepted?}
+  E -->|Yes| F[Six symbols]
+  E -->|No| G[Uncertain / no plate]
+  F --> H[Flutter interface]
+  G --> H
+```
+
+- `Raster`: bounded grayscale image; fixture labels are not part of its data contract.
+- `generateScene`: deterministic 300 × 168 fixture rendering. Original 5 × 7 glyphs, six symbols, controlled lighting/noise. Examples are deliberately not standard vehicle registration identifiers.
+- `PlateRecognizer`: four-connected bright-component search, geometry and density checks. Character column segmentation. Normalize tight bounds and compare to the original alphabet using binary pixel agreement. Reject individual low scores or insufficient margin between first and second matches. Bounding boxes use half-open pixel coordinates.
+- `LabScreen`: explicit scene selection, scan action, overlays and session-only history. Epoch guard prevents stale results after a fixture change. No external data sources, persistent user storage, privileged permissions or runtime third-party SDKs.
+
+Complexity: detector visits each pixel at most once; matcher has fixed template dimensions and alphabet size. Demo inputs are bounded to 1024 × 1024 pixels.
+
+## Limitations and next steps
+
+Axis-aligned, fixed alphabet, bright plate/dark character assumptions. No perspective correction, arbitrary fonts, camera capture, mobile hardware benchmark, confidence calibration, real data or YOLO detection. Synthetic test results cannot be extrapolated to photographic plates. A future separately scoped version could train and evaluate an original detector on licensed synthetic data with independent held-out fonts and transformations.

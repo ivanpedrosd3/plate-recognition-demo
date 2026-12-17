@@ -1,0 +1,100 @@
+name: Flutter verification and Pages
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: plate-lab-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install pinned Flutter SDK
+        run: |
+          git clone --depth 1 --branch 3.44.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = 84fc5cbb223bc12f83d65b647ff8a56caf779ffd
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - run: flutter config --no-analytics && flutter precache --web
+      - run: flutter pub get --enforce-lockfile
+      - run: python3 scripts/audit_pub.py
+      - run: dart format --output=none --set-exit-if-changed lib test
+      - run: flutter analyze --no-pub && flutter test --no-pub --reporter expanded
+      - run: flutter build web --no-pub --release --base-href /plate-recognition-demo/ --no-web-resources-cdn
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: '26.5.0'
+          cache: npm
+          cache-dependency-path: qa/package-lock.json
+      - working-directory: qa
+        run: npm ci --ignore-scripts && npm audit --audit-level=low && npx playwright install --with-deps chromium
+      - name: Browser smoke
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/plate-preview"
+          ln -s "$GITHUB_WORKSPACE/build/web" "$RUNNER_TEMP/plate-preview/plate-recognition-demo"
+          python3 -m http.server 8042 --bind 127.0.0.1 --directory "$RUNNER_TEMP/plate-preview" &
+          server=$!
+          trap 'kill "$server" || true' EXIT
+          for n in $(seq 1 20); do
+            if curl --fail --silent http://127.0.0.1:8042/plate-recognition-demo/ >/dev/null; then break; fi
+            sleep 1
+          done
+          cd qa
+          node browser.mjs
+      - name: Upload browser evidence
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: browser-evidence
+          path: qa/artifacts/
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Upload site
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@v5.0.1
+        with:
+          path: build/web
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install pinned Flutter SDK
+        run: |
+          git clone --depth 1 --branch 3.44.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = 84fc5cbb223bc12f83d65b647ff8a56caf779ffd
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+          echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+      - run: flutter config --no-analytics && flutter precache --android
+      - run: flutter pub get --enforce-lockfile
+      - run: flutter build apk --debug --no-pub
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: android-debug-demo
+          path: build/app/outputs/flutter-apk/app-debug.apk
+          retention-days: 7
+  deploy:
+    needs: verify
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy
+        id: deployment
+        uses: actions/deploy-pages@v5.0.1
