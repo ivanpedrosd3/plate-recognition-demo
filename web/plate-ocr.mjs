@@ -81,7 +81,7 @@ export function proposeRegions(gray, w, h) {
       if(ch>=8&&ch<=h*.30&&cw>=2&&cw<=ch*1.15&&cw>=ch*.13&&tail>=ch*cw*.12) comps.push({l,r,t,b,ch,cw});
     }
     // Keep the search bounded even on cluttered photos.
-    if(comps.length>1800) continue;
+    if(comps.length>1000) continue;
     for(const a of comps) for(const slope of [0,-.18,.18,-.36,.36]) {
       const row=comps.filter(c=>Math.abs((c.t+c.b)-(a.t+a.b)-slope*(c.l+c.r-a.l-a.r))<a.ch*.55&&c.ch>a.ch*.60&&c.ch<a.ch*1.55&&c.l>=a.l&&c.l<a.l+a.ch*7).sort((x,y)=>x.l-y.l);
       const group=[a];
@@ -111,22 +111,55 @@ export function proposeRegions(gray, w, h) {
   return out;
 }
 
+// Tesseract may report initialization failures through errorHandler without
+// settling createWorker(). Use a deadline and release the request on failure.
+export async function withDeadline(task, milliseconds, message) {
+  let timer;
+  try {
+    return await Promise.race([
+      Promise.resolve().then(task),
+      new Promise((_,reject) => { timer=setTimeout(()=>reject(Error(message)),milliseconds); }),
+    ]);
+  } finally { clearTimeout(timer); }
+}
+
+export async function createOcrWorker(engine, options, timeout=25000) {
+  let expired=false;
+  let rejectWorkerError;
+  const reportedError = new Promise((_,reject)=>{rejectWorkerError=reject;});
+  const creation=Promise.resolve().then(()=>engine.createWorker('eng',1,{
+    ...options, errorHandler:error=>rejectWorkerError(Error(String(error))),
+  })).then(async worker=>{
+    if(expired) { await worker.terminate(); throw Error('Expired OCR worker'); }
+    return worker;
+  });
+  try {
+    return await withDeadline(()=>Promise.race([creation,reportedError]),timeout,'OCR initialization timed out');
+  } catch(error) { expired=true; throw error; }
+}
+
 let busy = false;
 export async function recognizePhoto(bytes, left, top, right, bottom) {
   if (busy) throw Error('OCR already running');
   busy = true;
   let worker, bitmap;
+  const deadline = Date.now()+60000;
+  const timeRemaining = () => {
+    const remaining=deadline-Date.now();
+    if(remaining<=0)throw Error('OCR timed out');
+    return remaining;
+  };
   try {
-    bitmap = await createImageBitmap(new Blob([bytes],{type:'image/jpeg'}));
+    bitmap = await withDeadline(()=>createImageBitmap(new Blob([bytes],{type:'image/jpeg'})),10000,'Image decoding timed out');
     const base = new URL('ocr-runtime/', document.baseURI).href;
-    worker = await globalThis.Tesseract.createWorker('eng', 1, {
+    worker = await createOcrWorker(globalThis.Tesseract,{
       workerPath:base+'worker.min.js', corePath:base, langPath:base,
       cacheMethod:'none', workerBlobURL:false,
     });
     const params = {tessedit_char_whitelist:'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789- '};
     const scan = async (c, psm) => {
-      await worker.setParameters({...params,tessedit_pageseg_mode:psm});
-      const {data} = await worker.recognize(c);
+      await withDeadline(()=>worker.setParameters({...params,tessedit_pageseg_mode:psm}),Math.min(10000,timeRemaining()),'OCR setup timed out');
+      const {data} = await withDeadline(()=>worker.recognize(c),Math.min(18000,timeRemaining()),'OCR recognition timed out');
       return plateCandidates(data.text);
     };
     const region = (l,t,r,b) => {
@@ -192,7 +225,7 @@ export async function recognizePhoto(bytes, left, top, right, bottom) {
     return candidates.size===1?[...candidates][0]:null;
   } finally {
     bitmap?.close();
-    try { if(worker)await worker.terminate(); } finally { busy=false; }
+    try { if(worker)await withDeadline(()=>worker.terminate(),2000,'OCR cleanup timed out'); } finally { busy=false; }
   }
 }
 

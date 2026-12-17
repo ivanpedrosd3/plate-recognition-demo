@@ -655,8 +655,8 @@ class _LabScreenState extends State<LabScreen> {
                         ? tr('Processing image…', 'Processando imagem…')
                         : (scanError
                               ? tr(
-                                  'The image could not be processed.',
-                                  'Não foi possível processar a imagem.',
+                                  'The image could not be processed. Retry or select the plate region.',
+                                  'Não foi possível processar a imagem. Tente novamente ou selecione o recorte da placa.',
                                 )
                               : status),
                     style: const TextStyle(

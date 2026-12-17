@@ -26,3 +26,22 @@ test('Tesseract reads a licensed full vehicle photo from pixels', async () => {
     assert.deepEqual(plateCandidates(data.text),['TST-1234']);
   } finally { await worker.terminate(); }
 });
+
+test('worker startup errors reject promptly and late workers are terminated', async () => {
+  const {createOcrWorker}=await import('../web/plate-ocr.mjs');
+  let terminated=false;
+  const engine={createWorker:async(_lang,_oem,{errorHandler})=>{
+    errorHandler('startup failure');
+    await new Promise(resolve=>setTimeout(resolve,15));
+    return {terminate:async()=>{terminated=true;}};
+  }};
+  await assert.rejects(createOcrWorker(engine,{},100),/startup failure/);
+  await new Promise(resolve=>setTimeout(resolve,30));
+  assert.equal(terminated,true);
+});
+
+test('a stalled OCR job has a bounded deadline', async () => {
+  const {withDeadline}=await import('../web/plate-ocr.mjs');
+  await assert.rejects(withDeadline(()=>new Promise(()=>{}),15,'OCR timed out'),/OCR timed out/);
+  assert.equal(await withDeadline(()=>42,100),42);
+});
