@@ -23,4 +23,8 @@ Complexity: detector visits each pixel at most once; matcher has fixed template 
 
 ## Limitations and next steps
 
-Axis-aligned, fixed alphabet, bright plate/dark character assumptions. No perspective correction, arbitrary fonts, camera capture, mobile hardware benchmark, confidence calibration, real data or YOLO detection. Synthetic test results cannot be extrapolated to photographic plates. A future separately scoped version could train and evaluate an original detector on licensed synthetic data with independent held-out fonts and transformations.
+Axis-aligned, fixed alphabet, bright plate/dark character assumptions. No arbitrary fonts, camera capture, mobile hardware benchmark, confidence calibration, real data or YOLO detection. Synthetic test results cannot be extrapolated to photographic plates. A future separately scoped version could train and evaluate an original detector on licensed synthetic data with independent held-out fonts and transformations.
+
+## Curated photo mode
+
+Real, license-cleared vehicle photos with anonymized/replaced plates. A separate PhotoRecognizer rectifies a manually annotated character quadrilateral to a 340 × 69 raster, segments dark glyph columns, compares normalized pixels against Roboto Condensed templates, and rejects ambiguous matches or invalid Brazilian format. No expected plate string is supplied to the recognizer. Photo mode is assisted crop, not automatic localization.

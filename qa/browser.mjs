@@ -16,7 +16,16 @@ try {
           /^https?:/.test(request.url())) external.push(request.url());
     });
     await page.goto('http://127.0.0.1:8042/plate-recognition-demo/');
-    const label = (text) => page.getByText(text, { exact: true }).or(page.getByLabel(text, { exact: true })).first();
+    const choose = (text) => page.getByRole('checkbox', { name: text, exact: true });
+    // Flutter merges adjacent static text into accessibility tree groups.
+    const awaitOutput = async (...phrases) => {
+      for (let n=0; n<40; n++) {
+        const snapshot=await page.locator('body').ariaSnapshot();
+        if (phrases.every(phrase => snapshot.includes(phrase))) return;
+        await page.waitForTimeout(250);
+      }
+      throw Error('Expected recognition output: '+phrases.join(', ')+'; '+(await page.locator('body').ariaSnapshot()));
+    };
     const reveal = async (locator, direction=1) => {
       for (let attempt=0; attempt<12; attempt++) {
         if (await locator.count()) {
@@ -36,19 +45,30 @@ try {
     console.log('Accessibility tree:', (await page.locator('body').ariaSnapshot()).slice(0, 2000));
     await reveal(run);
     await run.click();
-    await reveal(label('DEMO42'));
-    await label('DEMO42').waitFor({ timeout: 15000 });
+    await awaitOutput('Recognized', 'DEMO42');
     await page.screenshot({ path: `artifacts/recognized-${width}.png` });
     // On narrow screens the canvas scrolls internally; wheel to the inputs again.
     await page.mouse.move(width/2, 200);
     await page.mouse.wheel(0,-2500);
-    const missing = label('No plate');
+    const missing = choose('No plate');
     await reveal(missing,-1);
     await missing.click();
     await reveal(run);
     await run.click();
-    await reveal(label('No plate detected'));
-    await label('No plate detected').waitFor({ timeout: 15000 });
+    await awaitOutput('No plate detected');
+    if(width===1200){
+      for(const [name,text] of [['Legacy gray plate','TST-1234'],['Mercosur plate','TST1A34']]){
+        await page.mouse.move(width/2,200);
+        await page.mouse.wheel(0,-2500);
+        const option=choose(name);
+        await reveal(option,-1);
+        await option.click();
+        await reveal(run);
+        await run.click();
+        await awaitOutput('Recognized',text);
+        await page.screenshot({path:`artifacts/photo-${name.replaceAll(' ','-')}.png`});
+      }
+    }
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     assert.deepEqual(errors, []);
     assert.deepEqual(external, [], 'The demo must not make third-party HTTP requests');

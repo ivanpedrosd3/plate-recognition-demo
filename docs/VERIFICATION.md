@@ -9,3 +9,7 @@ Web release compilation succeeded. CI publishes only when its web verification j
 ## Quality boundaries
 
 The fixtures use the same original alphabet as the matching templates. This is a deterministic algorithm regression, not an independent machine learning benchmark. No labels are passed to the engine. No real vehicle images or private data are used. The Flutter accessibility checks assess labels and target dimensions, not complete WCAG conformance. All browser testing runs on isolated CI runners, not the shared personal Chrome.
+
+## Photographic fixtures — 2026-12-17
+
+Local static analysis, 12 tests and release web build passed. Two additional tests decode the actual bundled JPEGs, recognize TST-1234 and TST1A34 from their pixel data, and reject a fixture whose plate pixels were erased. Real vehicle photos are licensed, and the registrations are deliberately replaced. Annotated quadrilaterals assist localization; no arbitrary-image automatic detection, YOLO, real registration, or real-world recognition accuracy is asserted.

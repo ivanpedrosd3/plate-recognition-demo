@@ -1,6 +1,9 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'domain/recognition.dart';
+import 'domain/photo_recognition.dart';
+import 'domain/photo_fixtures.dart';
+import 'photo_loader.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -58,6 +61,8 @@ class _LabScreenState extends State<LabScreen> {
   int generation = 0;
   late Raster scene = generateScene(kind);
   ScanResult? result;
+  PhotoFixture? photo;
+  String? scanError;
   final history = <({String name, ScanResult result})>[];
   bool busy = false;
   int epoch = 0;
@@ -67,6 +72,8 @@ class _LabScreenState extends State<LabScreen> {
     epoch++;
     final labels = ['DEMO42', 'TEST07', 'LAB123', 'ZERO19', 'PIXEL8'];
     setState(() {
+      photo = null;
+      scanError = null;
       kind = next;
       scene = generateScene(
         kind,
@@ -78,20 +85,52 @@ class _LabScreenState extends State<LabScreen> {
     });
   }
 
+  void selectPhoto(PhotoFixture fixture) {
+    epoch++;
+    setState(() {
+      photo = fixture;
+      result = null;
+      scanError = null;
+      busy = false;
+    });
+  }
+
   Future<void> scan() async {
     if (busy) return;
     final currentEpoch = epoch;
     final input = scene;
-    setState(() => busy = true);
+    final selectedPhoto = photo;
+    setState(() {
+      busy = true;
+      scanError = null;
+    });
     await Future<void>.delayed(const Duration(milliseconds: 80));
     if (!mounted || currentEpoch != epoch) return;
-    final output = const PlateRecognizer().scan(input);
-    setState(() {
-      result = output;
-      busy = false;
-      history.insert(0, (name: sceneNames[kind]!, result: output));
-      if (history.length > 5) history.removeLast();
-    });
+    try {
+      final output = selectedPhoto == null
+          ? const PlateRecognizer().scan(input)
+          : const PhotoRecognizer().scan(
+              await loadPhotoRaster(selectedPhoto),
+              selectedPhoto,
+            );
+      if (!mounted || currentEpoch != epoch) return;
+      setState(() {
+        result = output;
+        busy = false;
+        history.insert(0, (
+          name: selectedPhoto?.name ?? sceneNames[kind]!,
+          result: output,
+        ));
+        if (history.length > 5) history.removeLast();
+      });
+    } catch (_) {
+      if (!mounted || currentEpoch != epoch) return;
+      setState(() {
+        busy = false;
+        result = null;
+        scanError = 'The image could not be processed.';
+      });
+    }
   }
 
   @override
@@ -158,7 +197,7 @@ class _LabScreenState extends State<LabScreen> {
                   ),
                   const SizedBox(height: 10),
                   const Text(
-                    'Detect a synthetic plate, isolate its characters and recognize their shapes. All processing runs on your device.',
+                    'Explore synthetic scenes and real vehicle photographs with fictional test plates. Read characters from image pixels on your device.',
                     style: TextStyle(
                       fontSize: 16,
                       height: 1.5,
@@ -179,7 +218,7 @@ class _LabScreenState extends State<LabScreen> {
                         SizedBox(width: 10),
                         Expanded(
                           child: Text(
-                            'Synthetic images only. No camera, location, real plates, network API or trained YOLO model. This is a controlled template OCR experiment.',
+                            'Real vehicle photographs use replaced, fictional test plates and annotated crop regions. Synthetic scenes use automatic region detection. No camera, real registration data, network API or trained YOLO model.',
                             style: TextStyle(height: 1.4),
                           ),
                         ),
@@ -212,7 +251,7 @@ class _LabScreenState extends State<LabScreen> {
                   const Divider(),
                   const SizedBox(height: 10),
                   const Text(
-                    'Independent portfolio demonstration by Ivan Pedro. No personal data collected. Results apply only to the included synthetic alphabet.',
+                    'Independent portfolio demonstration by Ivan Pedro. No personal data collected. Results apply only to the controlled fixtures and template alphabets.',
                     style: TextStyle(
                       color: Color(0xff455b55),
                       fontSize: 12,
@@ -232,7 +271,10 @@ class _LabScreenState extends State<LabScreen> {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const _Heading('Input scene', 'Choose a synthetic fixture to inspect.'),
+        const _Heading(
+          'Input scene',
+          'Choose a generated scene or a photographed vehicle.',
+        ),
         const SizedBox(height: 14),
         Wrap(
           spacing: 8,
@@ -241,8 +283,14 @@ class _LabScreenState extends State<LabScreen> {
             for (final item in SceneKind.values)
               ChoiceChip(
                 label: Text(sceneNames[item]!),
-                selected: kind == item,
+                selected: photo == null && kind == item,
                 onSelected: (_) => load(item),
+              ),
+            for (final fixture in photoFixtures)
+              ChoiceChip(
+                label: Text(fixture.name),
+                selected: photo == fixture,
+                onSelected: (_) => selectPhoto(fixture),
               ),
           ],
         ),
@@ -250,12 +298,23 @@ class _LabScreenState extends State<LabScreen> {
         Semantics(
           image: true,
           label:
-              'Synthetic grayscale vehicle scene. ${result?.box != null ? 'Detected plate and character bounds highlighted.' : 'No detection overlay yet.'}',
+              '${photo == null ? 'Synthetic grayscale vehicle scene.' : 'Real vehicle photograph with a fictional test plate.'} ${result?.box != null ? 'Plate and character bounds highlighted.' : 'No detection overlay yet.'}',
           child: ClipRRect(
             borderRadius: BorderRadius.circular(8),
             child: AspectRatio(
-              aspectRatio: scene.width / scene.height,
-              child: CustomPaint(painter: _ScenePainter(scene, result)),
+              aspectRatio: photo == null
+                  ? scene.width / scene.height
+                  : photo!.width / photo!.height,
+              child: photo == null
+                  ? CustomPaint(painter: _ScenePainter(scene, result))
+                  : CustomPaint(
+                      foregroundPainter: _PhotoOverlay(photo!, result),
+                      child: Image.asset(
+                        photo!.asset,
+                        fit: BoxFit.fill,
+                        excludeFromSemantics: true,
+                      ),
+                    ),
             ),
           ),
         ),
@@ -264,16 +323,25 @@ class _LabScreenState extends State<LabScreen> {
           spacing: 12,
           runSpacing: 8,
           children: [
-            const Text(
-              '300 × 168 pixels',
-              style: TextStyle(color: Color(0xff455b55), fontSize: 12),
+            Text(
+              photo == null
+                  ? '300 × 168 pixels'
+                  : '${photo!.width} × ${photo!.height} pixels',
+              style: const TextStyle(color: Color(0xff455b55), fontSize: 12),
             ),
             Text(
-              'Fixture ${generation + 1}',
+              photo == null ? 'Fixture ${generation + 1}' : photo!.credit,
               style: const TextStyle(color: Color(0xff455b55), fontSize: 12),
             ),
           ],
         ),
+        if (photo != null) ...[
+          const SizedBox(height: 8),
+          const Text(
+            'Photo · replaced plate · assisted crop and perspective correction.',
+            style: TextStyle(fontSize: 12, color: Color(0xff455b55)),
+          ),
+        ],
         const SizedBox(height: 16),
         Wrap(
           spacing: 10,
@@ -284,11 +352,12 @@ class _LabScreenState extends State<LabScreen> {
               icon: const Icon(Icons.center_focus_strong),
               label: Text(busy ? 'Scanning…' : 'Run recognition'),
             ),
-            OutlinedButton.icon(
-              onPressed: () => load(kind, regenerate: true),
-              icon: const Icon(Icons.refresh),
-              label: const Text('New scene'),
-            ),
+            if (photo == null)
+              OutlinedButton.icon(
+                onPressed: () => load(kind, regenerate: true),
+                icon: const Icon(Icons.refresh),
+                label: const Text('New scene'),
+              ),
           ],
         ),
       ],
@@ -307,9 +376,11 @@ class _LabScreenState extends State<LabScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const _Heading(
+          _Heading(
             'Recognition result',
-            'Detection → segmentation → OCR',
+            photo == null
+                ? 'Detection → segmentation → OCR'
+                : 'Annotated crop → rectification → OCR',
           ),
           const SizedBox(height: 18),
           Semantics(
@@ -325,7 +396,7 @@ class _LabScreenState extends State<LabScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    busy ? 'Processing image…' : status,
+                    busy ? 'Processing image…' : (scanError ?? status),
                     style: const TextStyle(
                       color: teal,
                       fontWeight: FontWeight.w700,
@@ -362,7 +433,9 @@ class _LabScreenState extends State<LabScreen> {
           const SizedBox(height: 14),
           _Stage(
             icon: Icons.crop_free,
-            title: '01   Plate detection',
+            title: photo == null
+                ? '01   Plate detection'
+                : '01   Annotated plate region',
             detail: r == null
                 ? 'Waiting'
                 : r.box == null
@@ -385,7 +458,7 @@ class _LabScreenState extends State<LabScreen> {
                 ? 'Waiting'
                 : r.text == null
                 ? 'No accepted reading'
-                : 'Six symbols accepted',
+                : '${r.characters.length} symbols accepted',
           ),
         ],
       ),
@@ -544,4 +617,47 @@ class _ScenePainter extends CustomPainter {
   @override
   bool shouldRepaint(_ScenePainter oldDelegate) =>
       oldDelegate.image != image || oldDelegate.result != result;
+}
+
+class _PhotoOverlay extends CustomPainter {
+  _PhotoOverlay(this.fixture, this.result);
+  final PhotoFixture fixture;
+  final ScanResult? result;
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (result == null) return;
+    canvas.save();
+    canvas.scale(size.width / fixture.width, size.height / fixture.height);
+    final platePaint = Paint()
+      ..color = const Color(0xff45e7b3)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 4;
+    final path = Path()
+      ..moveTo(fixture.plate.points.first.x, fixture.plate.points.first.y);
+    for (final point in fixture.plate.points.skip(1)) {
+      path.lineTo(point.x, point.y);
+    }
+    path.close();
+    canvas.drawPath(path, platePaint);
+    final glyphPaint = Paint()
+      ..color = const Color(0xffffd16e)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2;
+    for (final box in result!.characters) {
+      canvas.drawRect(
+        Rect.fromLTRB(
+          box.left.toDouble(),
+          box.top.toDouble(),
+          box.right.toDouble(),
+          box.bottom.toDouble(),
+        ),
+        glyphPaint,
+      );
+    }
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_PhotoOverlay oldDelegate) =>
+      oldDelegate.fixture != fixture || oldDelegate.result != result;
 }
