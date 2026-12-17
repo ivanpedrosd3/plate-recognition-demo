@@ -45,3 +45,17 @@ test('a stalled OCR job has a bounded deadline', async () => {
   await assert.rejects(withDeadline(()=>new Promise(()=>{}),15,'OCR timed out'),/OCR timed out/);
   assert.equal(await withDeadline(()=>42,100),42);
 });
+
+test('manual crop keeps large character groups that whole-image search excludes', () => {
+  const w=180,h=40;
+  const pixels=new Uint8Array(w*h).fill(230);
+  for(let i=0;i<7;i++) {
+    for(let y=8;y<32;y++)for(let x=12+i*22;x<24+i*22;x++){
+      if(x<15+i*22||x>=21+i*22||y<11||y>=29)pixels[y*w+x]=20;
+    }
+  }
+  assert.deepEqual(proposeRegions(pixels,w,h),[]);
+  const regions=proposeRegions(pixels,w,h,.90);
+  assert.ok(regions.length>0);
+  assert.ok(regions[0].l<=12&&regions[0].r>=156);
+});

@@ -60,7 +60,7 @@ export async function pickPhoto() {
 
 // Candidate regions from aligned dark connected components. Multiple thresholds
 // make the region proposal independent of the particular plate's background.
-export function proposeRegions(gray, w, h) {
+export function proposeRegions(gray, w, h, maxGlyphHeight=.30) {
   const found = [];
   for (const threshold of [90, 135, 175]) {
     const visited = new Uint8Array(w*h);
@@ -78,7 +78,7 @@ export function proposeRegions(gray, w, h) {
         }
       }
       const cw=r-l+1,ch=b-t+1;
-      if(ch>=8&&ch<=h*.30&&cw>=2&&cw<=ch*1.15&&cw>=ch*.13&&tail>=ch*cw*.12) comps.push({l,r,t,b,ch,cw});
+      if(ch>=8&&ch<=h*maxGlyphHeight&&cw>=2&&cw<=ch*1.15&&cw>=ch*.13&&tail>=ch*cw*.12) comps.push({l,r,t,b,ch,cw});
     }
     // Keep the search bounded even on cluttered photos.
     if(comps.length>1000) continue;
@@ -195,13 +195,45 @@ export async function recognizePhoto(bytes, left, top, right, bottom) {
       ctx.translate(c.width/2,c.height/2);ctx.rotate(a);ctx.drawImage(source,-source.width/2,-source.height/2);return c;
     };
     const scanRegion = async (source, allowRotation=false) => {
-      const c=contrast(source),values=new Set(await scan(c,'7'));
-      if(!values.size)for(const v of await scan(source,'7'))values.add(v);
-      if(!values.size&&allowRotation)for(const a of [-15,15])for(const v of await scan(rotated(c,a),'7'))values.add(v);
-      return [...values];
+      const c=contrast(source);
+      // Sparse text and block modes can ignore the header, border and other scenery
+      // if a crop is not a perfectly isolated line of characters.
+      for(const [image,psm] of [[c,'7'],[c,'11'],[source,'11'],[c,'6'],[source,'7']]){
+        const values=await scan(image,psm);
+        if(values.length) return values;
+      }
+      if(allowRotation){
+        const values=new Set();
+        for(const a of [-15,15])for(const v of await scan(rotated(c,a),'7'))values.add(v);
+        return [...values];
+      }
+      return [];
+    };
+    const searchCharacterRegions = async (l,t,r,b,maxGlyphHeight=.30) => {
+      const width=Math.max(1,r-l),height=Math.max(1,b-t);
+      const scale=Math.min(1,1100/Math.max(width,height));
+      const small=canvas(Math.max(1,Math.round(width*scale)),Math.max(1,Math.round(height*scale)));
+      const ctx=small.getContext('2d',{willReadFrequently:true});
+      ctx.drawImage(bitmap,l,t,width,height,0,0,small.width,small.height);
+      const rgba=ctx.getImageData(0,0,small.width,small.height).data;
+      const gray=new Uint8Array(small.width*small.height);
+      for(let i=0;i<gray.length;i++)gray[i]=(rgba[i*4]*299+rgba[i*4+1]*587+rgba[i*4+2]*114)/1000;
+      const candidates=new Set();
+      for(const box of proposeRegions(gray,small.width,small.height,maxGlyphHeight)) {
+        const raw=region(l+box.l*width/small.width,t+box.t*height/small.height,l+box.r*width/small.width,t+box.b*height/small.height);
+        const corrected=Math.abs(box.angle)>3 ? rotated(raw,-box.angle) : raw;
+        // Read the character band first, not the whole selected rectangle.
+        const values=await scan(contrast(corrected),'7');
+        for(const value of (values.length?values:await scan(corrected,'7')))candidates.add(value);
+        if(candidates.size>1)return [...candidates];
+      }
+      return [...candidates];
     };
     if(left>=0) {
-      const values=await scanRegion(region(left*bitmap.width,top*bitmap.height,right*bitmap.width,bottom*bitmap.height),true);
+      const l=left*bitmap.width,t=top*bitmap.height,r=right*bitmap.width,b=bottom*bitmap.height;
+      const grouped=await searchCharacterRegions(l,t,r,b,.90);
+      if(grouped.length)return grouped.length===1?grouped[0]:null;
+      const values=await scanRegion(region(l,t,r,b),true);
       return values.length===1?values[0]:null;
     }
     const full=canvas(bitmap.width,bitmap.height);
@@ -209,19 +241,7 @@ export async function recognizePhoto(bytes, left, top, right, bottom) {
     const candidates=new Set(await scan(full,'11'));
     if(candidates.size===1)return [...candidates][0];
     if(candidates.size>1)return null;
-    const scale=Math.min(1,1100/Math.max(bitmap.width,bitmap.height));
-    const small=canvas(Math.round(bitmap.width*scale),Math.round(bitmap.height*scale));
-    const ctx=small.getContext('2d',{willReadFrequently:true});
-    ctx.drawImage(bitmap,0,0,small.width,small.height);
-    const rgba=ctx.getImageData(0,0,small.width,small.height).data;
-    const gray=new Uint8Array(small.width*small.height);
-    for(let i=0;i<gray.length;i++)gray[i]=(rgba[i*4]*299+rgba[i*4+1]*587+rgba[i*4+2]*114)/1000;
-    for(const box of proposeRegions(gray,small.width,small.height)) {
-      const raw=region(box.l/scale,box.t/scale,box.r/scale,box.b/scale);
-      const corrected=Math.abs(box.angle)>3 ? rotated(raw,-box.angle) : raw;
-      for(const value of await scanRegion(corrected))candidates.add(value);
-      if(candidates.size>1)return null;
-    }
+    for(const value of await searchCharacterRegions(0,0,bitmap.width,bitmap.height))candidates.add(value);
     return candidates.size===1?[...candidates][0]:null;
   } finally {
     bitmap?.close();

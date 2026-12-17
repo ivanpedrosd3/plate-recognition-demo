@@ -75,7 +75,14 @@ try {
         if(n===99)throw Error('Upload OCR did not finish: '+snapshot);
         await page.waitForTimeout(500);
       }
-      console.log('PASS: uploaded real photo OCR');
+      // Exercise the same local bridge with a deliberately generous manual crop.
+      const cropResult=await page.evaluate(async()=>{
+        const photo=await fetch('assets/assets/photos/legacy.jpg');
+        const bytes=new Uint8Array(await photo.arrayBuffer());
+        return window.recognizePlatePhoto(bytes, .36, .43, .67, .67);
+      });
+      assert.equal(cropResult,'TST-1234');
+      console.log('PASS: uploaded real photo OCR and manual-crop regression');
     }
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     assert.deepEqual(errors, []);
