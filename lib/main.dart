@@ -77,6 +77,7 @@ class _LabScreenState extends State<LabScreen> {
   bool picking = false;
   UploadedPhoto? uploaded;
   Rect? crop;
+  Rect? detectedRegion;
   Offset? cropStart;
   bool cropping = false;
   final history = <({PhotoFixture? fixture, ScanResult result})>[];
@@ -149,11 +150,13 @@ class _LabScreenState extends State<LabScreen> {
       epoch++;
       setState(() {
         uploaded = image;
+        detectedRegion = null;
         crop = null;
         cropping = false;
         result = null;
         scanError = false;
       });
+      await scan();
     } catch (_) {
       if (mounted) setState(() => uploadError = true);
     } finally {
@@ -166,6 +169,7 @@ class _LabScreenState extends State<LabScreen> {
     setState(() {
       photo = fixture;
       uploaded = null;
+      detectedRegion = null;
       crop = null;
       cropping = false;
       uploadError = false;
@@ -183,20 +187,23 @@ class _LabScreenState extends State<LabScreen> {
     final selectedCrop = crop;
     setState(() {
       busy = true;
+      detectedRegion = null;
       scanError = false;
     });
     await Future<void>.delayed(const Duration(milliseconds: 80));
     if (!mounted || currentEpoch != epoch) return;
     try {
       final ScanResult output;
+      Rect? localized;
       if (userPhoto != null) {
         final reading = await userPhoto
             .recognize(selectedCrop)
             .timeout(const Duration(seconds: 90));
         output = ScanResult(
           reading == null ? ScanStatus.uncertain : ScanStatus.recognized,
-          text: reading,
+          text: reading?.text,
         );
+        localized = reading?.region;
       } else {
         output = const PhotoRecognizer().scan(
           await loadPhotoRaster(selectedPhoto),
@@ -206,6 +213,7 @@ class _LabScreenState extends State<LabScreen> {
       if (!mounted || currentEpoch != epoch) return;
       setState(() {
         result = output;
+        detectedRegion = localized;
         busy = false;
         history.insert(0, (
           fixture: userPhoto == null ? selectedPhoto : null,
@@ -409,8 +417,8 @@ class _LabScreenState extends State<LabScreen> {
           const SizedBox(height: 6),
           Text(
             tr(
-              'JPG, PNG or WebP · up to 12 MB · processed on your device',
-              'JPG, PNG ou WebP · até 12 MB · processado no seu dispositivo',
+              'JPG, PNG or WebP · up to 12 MB · automatic local OCR',
+              'JPG, PNG ou WebP · até 12 MB · OCR local automático',
             ),
             style: const TextStyle(fontSize: 12, color: Color(0xff455b55)),
           ),
@@ -485,13 +493,17 @@ class _LabScreenState extends State<LabScreen> {
               OutlinedButton.icon(
                 onPressed: busy
                     ? null
-                    : () => setState(() {
-                        cropping = !cropping;
-                        if (cropping) {
-                          crop = null;
-                          result = null;
-                        }
-                      }),
+                    : () {
+                        setState(() {
+                          cropping = !cropping;
+                          if (cropping) {
+                            crop = null;
+                            detectedRegion = null;
+                            result = null;
+                          }
+                        });
+                        if (!cropping) scan();
+                      },
                 icon: const Icon(Icons.crop),
                 label: Text(
                   cropping
@@ -503,11 +515,15 @@ class _LabScreenState extends State<LabScreen> {
                 TextButton(
                   onPressed: busy
                       ? null
-                      : () => setState(() {
-                          crop = null;
-                          cropping = false;
-                          result = null;
-                        }),
+                      : () {
+                          setState(() {
+                            crop = null;
+                            detectedRegion = null;
+                            cropping = false;
+                            result = null;
+                          });
+                          scan();
+                        },
                   child: Text(tr('Reset crop', 'Limpar recorte')),
                 ),
             ],
@@ -552,7 +568,7 @@ class _LabScreenState extends State<LabScreen> {
               (point.dx / constraints.maxWidth).clamp(0.0, 1.0),
               (point.dy / constraints.maxHeight).clamp(0.0, 1.0),
             );
-            final selected = crop;
+            final selected = cropping ? crop : detectedRegion ?? crop;
             return GestureDetector(
               behavior: HitTestBehavior.opaque,
               onPanStart: cropping
@@ -587,8 +603,12 @@ class _LabScreenState extends State<LabScreen> {
                     image.bytes,
                     fit: BoxFit.fill,
                     semanticLabel: tr(
-                      'Uploaded photograph',
-                      'Fotografia enviada',
+                      detectedRegion == null
+                          ? 'Uploaded photograph'
+                          : 'Uploaded photograph with localized plate characters',
+                      detectedRegion == null
+                          ? 'Fotografia enviada'
+                          : 'Fotografia enviada com caracteres da placa localizados',
                     ),
                   ),
                   if (selected != null)

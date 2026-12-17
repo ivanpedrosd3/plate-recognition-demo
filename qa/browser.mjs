@@ -66,12 +66,10 @@ try {
       await upload.click();
       const chooser=await choosing;
       await chooser.setFiles('../assets/photos/legacy.jpg');
-      await awaitOutput('Select plate region');
-      await reveal(run);
-      await run.click();
+      // Upload must trigger OCR without an additional Run recognition click.
       for(let n=0;n<100;n++){
         const snapshot=await page.locator('body').ariaSnapshot();
-        if(snapshot.includes('Recognized')&&snapshot.includes('TST-1234')&&snapshot.includes('Local neural OCR'))break;
+        if(snapshot.includes('Recognized')&&snapshot.includes('TST-1234')&&snapshot.includes('Local neural OCR')&&snapshot.includes('localized plate characters'))break;
         if(n===99)throw Error('Upload OCR did not finish: '+snapshot);
         await page.waitForTimeout(500);
       }

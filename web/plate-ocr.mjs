@@ -139,7 +139,27 @@ export async function createOcrWorker(engine, options, timeout=25000) {
 }
 
 let busy = false;
-export async function recognizePhoto(bytes, left, top, right, bottom) {
+export function normalizedPlateBounds(box, width, height) {
+  if (!box || ![box.x0,box.y0,box.x1,box.y1,width,height].every(Number.isFinite) ||
+      width<=0 || height<=0 || box.x1<=box.x0 || box.y1<=box.y0) return null;
+  const padX=(box.x1-box.x0)*.04, padY=(box.y1-box.y0)*.18;
+  return [Math.max(0,(box.x0-padX)/width),Math.max(0,(box.y0-padY)/height),
+          Math.min(1,(box.x1+padX)/width),Math.min(1,(box.y1+padY)/height)];
+}
+
+export function findTextBounds(blocks, text, width, height) {
+  const matches=[];
+  for(const block of blocks??[])for(const paragraph of block.paragraphs??[])for(const line of paragraph.lines??[]){
+    if(!plateCandidates(line.text??'').includes(text))continue;
+    const word=line.words?.find(w=>plateCandidates(w.text??'').includes(text));
+    const box=word?.bbox??line.bbox;
+    if(box)matches.push(box);
+  }
+  // Do not display an arbitrary region if the same text occurs in multiple places.
+  return matches.length===1?normalizedPlateBounds(matches[0],width,height):null;
+}
+
+export async function recognizePhotoDetailed(bytes, left, top, right, bottom) {
   if (busy) throw Error('OCR already running');
   busy = true;
   let worker, bitmap;
@@ -157,10 +177,13 @@ export async function recognizePhoto(bytes, left, top, right, bottom) {
       cacheMethod:'none', workerBlobURL:false,
     });
     const params = {tessedit_char_whitelist:'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789- '};
-    const scan = async (c, psm) => {
+    let fullTextBounds=null;
+    const scan = async (c, psm, locate=false) => {
       await withDeadline(()=>worker.setParameters({...params,tessedit_pageseg_mode:psm}),Math.min(10000,timeRemaining()),'OCR setup timed out');
-      const {data} = await withDeadline(()=>worker.recognize(c),Math.min(18000,timeRemaining()),'OCR recognition timed out');
-      return plateCandidates(data.text);
+      const {data} = await withDeadline(()=>worker.recognize(c,{},locate?{text:true,blocks:true}:{text:true}),Math.min(18000,timeRemaining()),'OCR recognition timed out');
+      const values=plateCandidates(data.text);
+      if(locate&&values.length===1)fullTextBounds=findTextBounds(data.blocks,values[0],bitmap.width,bitmap.height);
+      return values;
     };
     const region = (l,t,r,b) => {
       const width=Math.max(1,r-l),height=Math.max(1,b-t);
@@ -218,35 +241,53 @@ export async function recognizePhoto(bytes, left, top, right, bottom) {
       const rgba=ctx.getImageData(0,0,small.width,small.height).data;
       const gray=new Uint8Array(small.width*small.height);
       for(let i=0;i<gray.length;i++)gray[i]=(rgba[i*4]*299+rgba[i*4+1]*587+rgba[i*4+2]*114)/1000;
-      const candidates=new Set();
+      const candidates=new Map();
       for(const box of proposeRegions(gray,small.width,small.height,maxGlyphHeight)) {
         const raw=region(l+box.l*width/small.width,t+box.t*height/small.height,l+box.r*width/small.width,t+box.b*height/small.height);
-        const corrected=Math.abs(box.angle)>3 ? rotated(raw,-box.angle) : raw;
+        const corrected=Math.abs(box.angle)>5 ? rotated(raw,-box.angle) : raw;
         // Read the character band first, not the whole selected rectangle.
         const values=await scan(contrast(corrected),'7');
-        for(const value of (values.length?values:await scan(corrected,'7')))candidates.add(value);
-        if(candidates.size>1)return [...candidates];
+        for(const value of (values.length?values:await scan(corrected,'7'))){
+          const bounds=normalizedPlateBounds({
+            x0:l+box.l*width/small.width,y0:t+box.t*height/small.height,
+            x1:l+box.r*width/small.width,y1:t+box.b*height/small.height
+          },bitmap.width,bitmap.height);
+          if(!candidates.has(value))candidates.set(value,{text:value,bounds});
+        }
+        if(candidates.size>1)return [...candidates.values()];
       }
-      return [...candidates];
+      return [...candidates.values()];
     };
     if(left>=0) {
       const l=left*bitmap.width,t=top*bitmap.height,r=right*bitmap.width,b=bottom*bitmap.height;
       const grouped=await searchCharacterRegions(l,t,r,b,.90);
       if(grouped.length)return grouped.length===1?grouped[0]:null;
       const values=await scanRegion(region(l,t,r,b),true);
-      return values.length===1?values[0]:null;
+      return values.length===1?{text:values[0],bounds:null}:null;
     }
     const full=canvas(bitmap.width,bitmap.height);
     full.getContext('2d').drawImage(bitmap,0,0);
-    const candidates=new Set(await scan(full,'11'));
-    if(candidates.size===1)return [...candidates][0];
-    if(candidates.size>1)return null;
-    for(const value of await searchCharacterRegions(0,0,bitmap.width,bitmap.height))candidates.add(value);
-    return candidates.size===1?[...candidates][0]:null;
+    const candidates=await scan(full,'11',true);
+    if(candidates.length===1&&fullTextBounds)return {text:candidates[0],bounds:fullTextBounds};
+    if(candidates.length>1)return null;
+    const grouped=await searchCharacterRegions(0,0,bitmap.width,bitmap.height);
+    if(grouped.length>1)return null;
+    if(grouped.length===1){
+      if(candidates.length===1&&grouped[0].text!==candidates[0])return null;
+      return grouped[0];
+    }
+    return candidates.length===1?{text:candidates[0],bounds:null}:null;
   } finally {
     bitmap?.close();
     try { if(worker)await withDeadline(()=>worker.terminate(),2000,'OCR cleanup timed out'); } finally { busy=false; }
   }
 }
 
-if(typeof window!=='undefined')Object.assign(window,{pickPlatePhoto:pickPhoto,recognizePlatePhoto:recognizePhoto});
+export async function recognizePhoto(bytes,...coords) {
+  return (await recognizePhotoDetailed(bytes,...coords))?.text??null;
+}
+
+if(typeof window!=='undefined')Object.assign(window,{
+  pickPlatePhoto:pickPhoto,recognizePlatePhoto:recognizePhoto,
+  recognizePlatePhotoDetailed:async(bytes,...coords)=>JSON.stringify(await recognizePhotoDetailed(bytes,...coords)),
+});

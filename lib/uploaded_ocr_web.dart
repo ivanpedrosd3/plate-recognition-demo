@@ -3,7 +3,7 @@ import 'dart:typed_data';
 
 @JS('pickPlatePhoto')
 external JSPromise<JSUint8Array?> _pick();
-@JS('recognizePlatePhoto')
+@JS('recognizePlatePhotoDetailed')
 external JSPromise<JSString?> _scan(
   JSUint8Array bytes,
   JSNumber left,

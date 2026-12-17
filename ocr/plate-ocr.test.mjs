@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {fileURLToPath} from 'node:url';
-import {plateCandidates, proposeRegions} from '../web/plate-ocr.mjs';
+import {plateCandidates, proposeRegions,findTextBounds} from '../web/plate-ocr.mjs';
 
 test('recognizes only complete Brazilian plate formats', () => {
   assert.deepEqual(plateCandidates('BRASIL\nABC-1234\nabc1d23'), ['ABC-1234','ABC1D23']);
@@ -22,8 +22,10 @@ test('Tesseract reads a licensed full vehicle photo from pixels', async () => {
   });
   try {
     await worker.setParameters({tessedit_char_whitelist:'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789- ',tessedit_pageseg_mode:'11'});
-    const {data}=await worker.recognize(fileURLToPath(new URL('../assets/photos/legacy.jpg',import.meta.url)));
+    const {data}=await worker.recognize(fileURLToPath(new URL('../assets/photos/legacy.jpg',import.meta.url)),{}, {text:true,blocks:true});
     assert.deepEqual(plateCandidates(data.text),['TST-1234']);
+    const box=findTextBounds(data.blocks,'TST-1234',850,566);
+    assert.ok(box && box[0]>.35 && box[2]<.65 && box[1]>.45 && box[3]<.65);
   } finally { await worker.terminate(); }
 });
 
@@ -58,4 +60,15 @@ test('manual crop keeps large character groups that whole-image search excludes'
   const regions=proposeRegions(pixels,w,h,.90);
   assert.ok(regions.length>0);
   assert.ok(regions[0].l<=12&&regions[0].r>=156);
+});
+
+test('localizes recognized text, not unrelated OCR blocks', async () => {
+  const block={paragraphs:[{lines:[
+    {text:'OTHER',bbox:{x0:0,y0:0,x1:20,y1:20}},
+    {text:'TST-1234',bbox:{x0:30,y0:40,x1:80,y1:50},words:[]},
+  ]}]};
+  const bounds=findTextBounds([block],'TST-1234',100,100);
+  assert.ok(bounds[0]<.30&&bounds[2]>.80&&bounds[1]<.40&&bounds[3]>.50);
+  assert.equal(findTextBounds([block,block],'TST-1234',100,100),null);
+  assert.equal(findTextBounds([block],'ZZZ-1111',100,100),null);
 });
