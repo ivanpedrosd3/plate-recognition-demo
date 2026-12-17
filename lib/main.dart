@@ -277,30 +277,6 @@ class _LabScreenState extends State<LabScreen> {
                       color: Color(0xff455b55),
                     ),
                   ),
-                  const SizedBox(height: 20),
-                  Container(
-                    padding: const EdgeInsets.all(14),
-                    decoration: BoxDecoration(
-                      color: const Color(0xffe2ece5),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Icon(Icons.info_outline, color: teal),
-                        SizedBox(width: 10),
-                        Expanded(
-                          child: Text(
-                            tr(
-                              'Photographs use annotated crop regions. Public examples have fictional replacement plates. Optional local photos retain their visible plates. No camera, network API or trained YOLO model.',
-                              'As fotografias usam regiões de recorte anotadas. Os exemplos públicos têm placas fictícias substituídas. As fotos locais opcionais mantêm suas placas visíveis. Sem câmera, API de rede ou modelo YOLO treinado.',
-                            ),
-                            style: TextStyle(height: 1.4),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
                   const SizedBox(height: 24),
                   LayoutBuilder(
                     builder: (context, c) {
