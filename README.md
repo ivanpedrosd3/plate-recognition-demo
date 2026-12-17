@@ -10,7 +10,7 @@ An original Flutter/Dart computer vision demonstration by Ivan Pedro. Recognize 
 - Dark-character segmentation, normalized bitmap template matching and rejection of uncertain results.
 - Photographs with legacy gray and Mercosur-style fictional plates, annotated regions and perspective rectification.
 - Visual region overlays, recognizable/absent/uncertain states and a five-entry in-memory history.
-- Responsive Flutter UI, semantic labels, automated widget and domain tests.
+- Responsive Flutter UI, English and Brazilian Portuguese (EN/PT) language selector, semantic labels, automated widget and domain tests.
 
 The engine receives only grayscale pixel values. The fixture generator knows the synthetic label; the recognition engine does not. Template similarity is not a calibrated confidence probability.
 

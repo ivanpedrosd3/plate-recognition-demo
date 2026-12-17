@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'domain/recognition.dart';
 import 'domain/photo_recognition.dart';
 import 'domain/photo_fixtures.dart';
@@ -16,11 +17,23 @@ const ink = Color(0xff172725);
 const teal = Color(0xff155c50);
 const canvasColor = Color(0xfff3f5f0);
 
-class PlateLab extends StatelessWidget {
+class PlateLab extends StatefulWidget {
   const PlateLab({super.key});
   @override
+  State<PlateLab> createState() => _PlateLabState();
+}
+
+class _PlateLabState extends State<PlateLab> {
+  Locale locale = const Locale('en');
+  void changeLocale(Locale next) => setState(() => locale = next);
+  @override
   Widget build(BuildContext context) => MaterialApp(
-    title: 'Plate recognition lab',
+    locale: locale,
+    supportedLocales: const [Locale('en'), Locale('pt', 'BR')],
+    localizationsDelegates: GlobalMaterialLocalizations.delegates,
+    onGenerateTitle: (_) => locale.languageCode == 'pt'
+        ? 'Laboratório de reconhecimento de placas'
+        : 'Plate recognition lab',
     debugShowCheckedModeBanner: false,
     theme: ThemeData(
       useMaterial3: true,
@@ -39,12 +52,18 @@ class PlateLab extends StatelessWidget {
         ),
       ),
     ),
-    home: const LabScreen(),
+    home: LabScreen(locale: locale, onLocaleChanged: changeLocale),
   );
 }
 
 class LabScreen extends StatefulWidget {
-  const LabScreen({super.key});
+  const LabScreen({
+    super.key,
+    required this.locale,
+    required this.onLocaleChanged,
+  });
+  final Locale locale;
+  final ValueChanged<Locale> onLocaleChanged;
   @override
   State<LabScreen> createState() => _LabScreenState();
 }
@@ -52,17 +71,71 @@ class LabScreen extends StatefulWidget {
 class _LabScreenState extends State<LabScreen> {
   ScanResult? result;
   PhotoFixture photo = photoFixtures.first;
-  String? scanError;
-  final history = <({String name, ScanResult result})>[];
+  bool scanError = false;
+  final history = <({PhotoFixture fixture, ScanResult result})>[];
   bool busy = false;
   int epoch = 0;
+
+  bool get pt => widget.locale.languageCode == 'pt';
+  String tr(String en, String portuguese) => pt ? portuguese : en;
+  String photoName(PhotoFixture fixture) => switch (fixture.id) {
+    'legacy' => tr('Legacy gray plate', 'Placa cinza antiga'),
+    'mercosur' => tr('Mercosul plate', 'Placa Mercosul'),
+    _ => fixture.name,
+  };
+  String photoCredit(PhotoFixture fixture) => fixture.id.startsWith('local/')
+      ? tr(
+          'User-provided photograph · local only',
+          'Foto fornecida pelo usuário · apenas local',
+        )
+      : fixture.credit;
+
+  String statusLabel(ScanStatus? status) => switch (status) {
+    ScanStatus.recognized => tr('Recognized', 'Reconhecida'),
+    ScanStatus.noPlate => tr('No plate detected', 'Nenhuma placa detectada'),
+    ScanStatus.uncertain => tr('Uncertain — rejected', 'Incerta — rejeitada'),
+    null => tr('Ready to scan', 'Pronto para reconhecer'),
+  };
+
+  Widget languageSwitch() => Semantics(
+    label: tr('Language', 'Idioma'),
+    child: SegmentedButton<Locale>(
+      showSelectedIcon: false,
+      segments: const [
+        ButtonSegment(
+          value: Locale('en'),
+          label: Text('EN'),
+          tooltip: 'English',
+        ),
+        ButtonSegment(
+          value: Locale('pt', 'BR'),
+          label: Text('PT'),
+          tooltip: 'Português (Brasil)',
+        ),
+      ],
+      selected: {widget.locale},
+      onSelectionChanged: (selected) => widget.onLocaleChanged(selected.first),
+      style: ButtonStyle(
+        minimumSize: const WidgetStatePropertyAll(Size(48, 48)),
+        tapTargetSize: MaterialTapTargetSize.padded,
+        backgroundColor: WidgetStateProperty.resolveWith(
+          (states) =>
+              states.contains(WidgetState.selected) ? teal : Colors.white,
+        ),
+        foregroundColor: WidgetStateProperty.resolveWith(
+          (states) =>
+              states.contains(WidgetState.selected) ? Colors.white : teal,
+        ),
+      ),
+    ),
+  );
 
   void selectPhoto(PhotoFixture fixture) {
     epoch++;
     setState(() {
       photo = fixture;
       result = null;
-      scanError = null;
+      scanError = false;
       busy = false;
     });
   }
@@ -73,7 +146,7 @@ class _LabScreenState extends State<LabScreen> {
     final selectedPhoto = photo;
     setState(() {
       busy = true;
-      scanError = null;
+      scanError = false;
     });
     await Future<void>.delayed(const Duration(milliseconds: 80));
     if (!mounted || currentEpoch != epoch) return;
@@ -86,7 +159,7 @@ class _LabScreenState extends State<LabScreen> {
       setState(() {
         result = output;
         busy = false;
-        history.insert(0, (name: selectedPhoto.name, result: output));
+        history.insert(0, (fixture: selectedPhoto, result: output));
         if (history.length > 5) history.removeLast();
       });
     } catch (_) {
@@ -94,7 +167,7 @@ class _LabScreenState extends State<LabScreen> {
       setState(() {
         busy = false;
         result = null;
-        scanError = 'The image could not be processed.';
+        scanError = true;
       });
     }
   }
@@ -112,49 +185,80 @@ class _LabScreenState extends State<LabScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
-                    children: [
-                      Container(
-                        width: 40,
-                        height: 40,
-                        decoration: BoxDecoration(
-                          color: teal,
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: const Icon(
-                          Icons.document_scanner_outlined,
-                          color: Colors.white,
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      const Expanded(
-                        child: Column(
+                  LayoutBuilder(
+                    builder: (context, constraints) {
+                      final brand = Row(
+                        children: [
+                          Container(
+                            width: 40,
+                            height: 40,
+                            decoration: BoxDecoration(
+                              color: teal,
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: const Icon(
+                              Icons.document_scanner_outlined,
+                              color: Colors.white,
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  tr(
+                                    'Plate recognition lab',
+                                    'Laboratório de placas',
+                                  ),
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w800,
+                                    fontSize: 17,
+                                  ),
+                                ),
+                                Text(
+                                  tr(
+                                    'Computer vision demo',
+                                    'Demonstração de visão computacional',
+                                  ),
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    color: Color(0xff465c57),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      );
+                      final selector = languageSwitch();
+                      if (constraints.maxWidth < 600) {
+                        return Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(
-                              'Plate recognition lab',
-                              style: TextStyle(
-                                fontWeight: FontWeight.w800,
-                                fontSize: 17,
-                              ),
-                            ),
-                            Text(
-                              'Computer vision demo',
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: Color(0xff465c57),
-                              ),
-                            ),
+                            brand,
+                            const SizedBox(height: 12),
+                            selector,
                           ],
-                        ),
-                      ),
-                    ],
+                        );
+                      }
+                      return Row(
+                        children: [
+                          Expanded(child: brand),
+                          const SizedBox(width: 16),
+                          selector,
+                        ],
+                      );
+                    },
                   ),
                   const SizedBox(height: 24),
                   const Divider(),
                   const SizedBox(height: 24),
                   Text(
-                    'Read the pixels.\nNot the metadata.',
+                    tr(
+                      'Read the pixels.\nNot the metadata.',
+                      'Leia os pixels.\nNão os metadados.',
+                    ),
                     style: text.headlineLarge?.copyWith(
                       fontWeight: FontWeight.w800,
                       height: 1.12,
@@ -162,8 +266,11 @@ class _LabScreenState extends State<LabScreen> {
                     ),
                   ),
                   const SizedBox(height: 10),
-                  const Text(
-                    'Select a real vehicle photograph and read its plate characters from image pixels on your device.',
+                  Text(
+                    tr(
+                      'Select a real vehicle photograph and read its plate characters from image pixels on your device.',
+                      'Selecione uma fotografia real de um veículo e reconheça os caracteres da placa a partir dos pixels da imagem, no seu dispositivo.',
+                    ),
                     style: TextStyle(
                       fontSize: 16,
                       height: 1.5,
@@ -177,14 +284,17 @@ class _LabScreenState extends State<LabScreen> {
                       color: const Color(0xffe2ece5),
                       borderRadius: BorderRadius.circular(8),
                     ),
-                    child: const Row(
+                    child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Icon(Icons.info_outline, color: teal),
                         SizedBox(width: 10),
                         Expanded(
                           child: Text(
-                            'Photographs use annotated crop regions. Public examples have fictional replacement plates. Optional local photos retain their visible plates. No camera, network API or trained YOLO model.',
+                            tr(
+                              'Photographs use annotated crop regions. Public examples have fictional replacement plates. Optional local photos retain their visible plates. No camera, network API or trained YOLO model.',
+                              'As fotografias usam regiões de recorte anotadas. Os exemplos públicos têm placas fictícias substituídas. As fotos locais opcionais mantêm suas placas visíveis. Sem câmera, API de rede ou modelo YOLO treinado.',
+                            ),
                             style: TextStyle(height: 1.4),
                           ),
                         ),
@@ -216,8 +326,11 @@ class _LabScreenState extends State<LabScreen> {
                   const SizedBox(height: 22),
                   const Divider(),
                   const SizedBox(height: 10),
-                  const Text(
-                    'Independent portfolio demonstration by Ivan Pedro. No personal data collected. Results apply only to the controlled fixtures and template alphabets.',
+                  Text(
+                    tr(
+                      'Independent portfolio demonstration by Ivan Pedro. No personal data collected. Results apply only to the controlled fixtures and template alphabets.',
+                      'Demonstração independente de portfólio por Ivan Pedro. Nenhum dado pessoal é coletado. Os resultados se limitam às imagens controladas e aos alfabetos de referência.',
+                    ),
                     style: TextStyle(
                       color: Color(0xff455b55),
                       fontSize: 12,
@@ -237,7 +350,13 @@ class _LabScreenState extends State<LabScreen> {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const _Heading('Vehicle photograph', 'Choose a vehicle to scan.'),
+        _Heading(
+          tr('Vehicle photograph', 'Fotografia do veículo'),
+          tr(
+            'Choose a vehicle to scan.',
+            'Escolha um veículo para reconhecimento.',
+          ),
+        ),
         const SizedBox(height: 14),
         Wrap(
           spacing: 8,
@@ -245,7 +364,7 @@ class _LabScreenState extends State<LabScreen> {
           children: [
             for (final fixture in photoFixtures)
               ChoiceChip(
-                label: Text(fixture.name),
+                label: Text(photoName(fixture)),
                 selected: photo == fixture,
                 onSelected: (_) => selectPhoto(fixture),
               ),
@@ -255,7 +374,7 @@ class _LabScreenState extends State<LabScreen> {
         Semantics(
           image: true,
           label:
-              'Real vehicle photograph. ${result?.box != null ? 'Plate and character bounds highlighted.' : 'No detection overlay yet.'}',
+              '${tr('Real vehicle photograph.', 'Fotografia real de veículo.')} ${result?.box != null ? tr('Plate and character bounds highlighted.', 'Regiões da placa e dos caracteres destacadas.') : tr('No detection overlay yet.', 'Nenhuma região destacada ainda.')} ',
           child: ClipRRect(
             borderRadius: BorderRadius.circular(8),
             child: AspectRatio(
@@ -281,7 +400,7 @@ class _LabScreenState extends State<LabScreen> {
               style: const TextStyle(color: Color(0xff455b55), fontSize: 12),
             ),
             Text(
-              photo.credit,
+              photoCredit(photo),
               style: const TextStyle(color: Color(0xff455b55), fontSize: 12),
             ),
           ],
@@ -289,8 +408,14 @@ class _LabScreenState extends State<LabScreen> {
         const SizedBox(height: 8),
         Text(
           photo.id.startsWith('local/')
-              ? 'Original photograph · assisted crop and perspective correction.'
-              : 'Photo · replaced plate · assisted crop and perspective correction.',
+              ? tr(
+                  'Original photograph · assisted crop and perspective correction.',
+                  'Fotografia original · recorte assistido e correção de perspectiva.',
+                )
+              : tr(
+                  'Photo · replaced plate · assisted crop and perspective correction.',
+                  'Foto · placa substituída · recorte assistido e correção de perspectiva.',
+                ),
           style: const TextStyle(fontSize: 12, color: Color(0xff455b55)),
         ),
         const SizedBox(height: 16),
@@ -301,7 +426,11 @@ class _LabScreenState extends State<LabScreen> {
             FilledButton.icon(
               onPressed: busy ? null : scan,
               icon: const Icon(Icons.center_focus_strong),
-              label: Text(busy ? 'Scanning…' : 'Run recognition'),
+              label: Text(
+                busy
+                    ? tr('Scanning…', 'Reconhecendo…')
+                    : tr('Run recognition', 'Executar reconhecimento'),
+              ),
             ),
           ],
         ),
@@ -311,19 +440,17 @@ class _LabScreenState extends State<LabScreen> {
 
   Widget _outputPanel() {
     final r = result;
-    final status = switch (r?.status) {
-      ScanStatus.recognized => 'Recognized',
-      ScanStatus.noPlate => 'No plate detected',
-      ScanStatus.uncertain => 'Uncertain — rejected',
-      null => 'Ready to scan',
-    };
+    final status = statusLabel(r?.status);
     return _Panel(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           _Heading(
-            'Recognition result',
-            'Annotated crop → rectification → OCR',
+            tr('Recognition result', 'Resultado do reconhecimento'),
+            tr(
+              'Annotated crop → rectification → OCR',
+              'Recorte anotado → retificação → OCR',
+            ),
           ),
           const SizedBox(height: 18),
           Semantics(
@@ -339,7 +466,14 @@ class _LabScreenState extends State<LabScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    busy ? 'Processing image…' : (scanError ?? status),
+                    busy
+                        ? tr('Processing image…', 'Processando imagem…')
+                        : (scanError
+                              ? tr(
+                                  'The image could not be processed.',
+                                  'Não foi possível processar a imagem.',
+                                )
+                              : status),
                     style: const TextStyle(
                       color: teal,
                       fontWeight: FontWeight.w700,
@@ -357,12 +491,18 @@ class _LabScreenState extends State<LabScreen> {
                   const SizedBox(height: 8),
                   Text(
                     r?.similarity != null
-                        ? 'Template similarity: ${(r!.similarity! * 100).toStringAsFixed(1)}%'
-                        : 'No similarity score available.',
+                        ? '${tr('Template similarity', 'Similaridade dos modelos')}: ${(r!.similarity! * 100).toStringAsFixed(1).replaceAll('.', pt ? ',' : '.')}%'
+                        : tr(
+                            'No similarity score available.',
+                            'Nenhum índice de similaridade disponível.',
+                          ),
                   ),
                   const SizedBox(height: 5),
-                  const Text(
-                    'Similarity is not a probability or a real-world accuracy estimate.',
+                  Text(
+                    tr(
+                      'Similarity is not a probability or a real-world accuracy estimate.',
+                      'A similaridade não é uma probabilidade nem uma estimativa de precisão no mundo real.',
+                    ),
                     style: TextStyle(
                       fontSize: 12,
                       color: Color(0xff455b55),
@@ -376,30 +516,30 @@ class _LabScreenState extends State<LabScreen> {
           const SizedBox(height: 14),
           _Stage(
             icon: Icons.crop_free,
-            title: 'Annotated plate region',
+            title: tr('Annotated plate region', 'Região anotada da placa'),
             detail: r == null
-                ? 'Waiting'
+                ? tr('Waiting', 'Aguardando')
                 : r.box == null
-                ? 'No candidate'
-                : '${r.box!.width} × ${r.box!.height} pixel region',
+                ? tr('No candidate', 'Nenhuma região candidata')
+                : '${r.box!.width} × ${r.box!.height} ${tr('pixel region', 'pixels na região')}',
           ),
           const Divider(),
           _Stage(
             icon: Icons.view_column_outlined,
-            title: 'Character segmentation',
+            title: tr('Character segmentation', 'Segmentação de caracteres'),
             detail: r == null
-                ? 'Waiting'
-                : '${r.characters.length} character regions',
+                ? tr('Waiting', 'Aguardando')
+                : '${r.characters.length} ${tr('character regions', 'regiões de caracteres')}',
           ),
           const Divider(),
           _Stage(
             icon: Icons.text_fields,
-            title: 'Template OCR',
+            title: tr('Template OCR', 'OCR por modelos de caracteres'),
             detail: r == null
-                ? 'Waiting'
+                ? tr('Waiting', 'Aguardando')
                 : r.text == null
-                ? 'No accepted reading'
-                : '${r.characters.length} symbols accepted',
+                ? tr('No accepted reading', 'Nenhuma leitura aceita')
+                : '${r.characters.length} ${tr('symbols accepted', 'símbolos aceitos')}',
           ),
         ],
       ),
@@ -412,22 +552,28 @@ class _LabScreenState extends State<LabScreen> {
       children: [
         Row(
           children: [
-            const Expanded(
+            Expanded(
               child: _Heading(
-                'Recent scans',
-                'Last five results in this session.',
+                tr('Recent scans', 'Reconhecimentos recentes'),
+                tr(
+                  'Last five results in this session.',
+                  'Últimos cinco resultados desta sessão.',
+                ),
               ),
             ),
             TextButton(
               onPressed: history.isEmpty ? null : () => setState(history.clear),
-              child: const Text('Clear'),
+              child: Text(tr('Clear', 'Limpar')),
             ),
           ],
         ),
         const SizedBox(height: 8),
         if (history.isEmpty)
-          const Text(
-            'Run a scan to see results here.',
+          Text(
+            tr(
+              'Run a scan to see results here.',
+              'Execute um reconhecimento para ver os resultados aqui.',
+            ),
             style: TextStyle(color: Color(0xff455b55)),
           )
         else
@@ -442,12 +588,9 @@ class _LabScreenState extends State<LabScreen> {
                 color: teal,
               ),
               title: Text(
-                entry.result.text ??
-                    (entry.result.status == ScanStatus.noPlate
-                        ? 'No plate detected'
-                        : 'Uncertain — rejected'),
+                entry.result.text ?? statusLabel(entry.result.status),
               ),
-              subtitle: Text(entry.name),
+              subtitle: Text(photoName(entry.fixture)),
             ),
           ],
       ],

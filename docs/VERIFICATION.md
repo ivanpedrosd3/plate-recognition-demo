@@ -17,3 +17,7 @@ Local static analysis, 12 tests and release web build passed. Two additional tes
 ## Photo-only interface
 
 The UI now exclusively presents photographed vehicles. Synthetic inputs are retained only as deterministic engine regressions. OCR considers the legacy or Mercosur letter/digit pattern and independent geometric block glyph variants. The minimum per-character template similarity is 0.70; scores are not calibrated probabilities. Two optional user-supplied photos pass private pixel-based tests and are excluded from Git and public Pages. These are curated examples, not a benchmark of general OCR accuracy.
+
+## English and Brazilian Portuguese
+
+The EN/PT selector changes the Flutter locale and the visible interface, including recognition status, history, captions, error messages and semantic labels. Widget regressions verify both directions, retention of recognition results and history, and Portuguese reflow at 320 px with 200% text scaling. The default locale is English; the selection is in memory for the current session.
